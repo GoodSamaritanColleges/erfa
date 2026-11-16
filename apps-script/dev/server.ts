@@ -62,12 +62,12 @@ person('juan', 'Dela Cruz, Juan P.', 'juan@demo.edu', 'd_shs', 'SHS Teacher', { 
 person('alona', 'Aquino, Alona T.', 'alona@demo.edu', 'd_it', 'IT Office Head');
 person('coehead', 'Reyes, Carmela B.', 'carmela@demo.edu', 'd_coe', 'Dean, College of Education');
 person('shshead', 'Lim, Roberto C.', 'roberto@demo.edu', 'd_shs', 'SHS Coordinator');
-person('ofelia', 'Hocson, Ofelia E.', 'ofelia@demo.edu', 'd_fin', 'Internal Auditor');
-person('ana', 'Tago, Ana Liza V.', 'ana@demo.edu', 'd_fin', 'AVP for Finance');
-person('raquel', 'Baquiran, Raquel Lim', 'raquel@demo.edu', 'd_fin', 'VP for Admin and Finance');
-person('jennelyn', 'De Guzman, Jennelyn', 'jennelyn@demo.edu', 'd_coe', 'VP for Academic Affairs');
-person('president', 'De Guzman-Valino, Alessandra', 'president@demo.edu', 'd_fin', 'President');
-person('noliver', 'Garcia, Noliver M.', 'noliver@demo.edu', 'd_shs', 'JHS/SHS Principal');
+person('ofelia', 'Santiago, Rosa M.', 'reviewer@demo.edu', 'd_fin', 'Internal Auditor');
+person('ana', 'Mendoza, Carla P.', 'finance@demo.edu', 'd_fin', 'AVP for Finance');
+person('raquel', 'Torres, Miguel S.', 'vpadmin@demo.edu', 'd_fin', 'VP for Admin and Finance');
+person('jennelyn', 'Flores, Diana R.', 'vpacademic@demo.edu', 'd_coe', 'VP for Academic Affairs');
+person('president', 'Castillo, Ramon J.', 'president@demo.edu', 'd_fin', 'President');
+person('noliver', 'Bautista, Paolo E.', 'principal@demo.edu', 'd_shs', 'JHS/SHS Principal');
 person('marjorie', 'Valdez, Marjorie', 'marjorie@demo.edu', 'd_ppu', 'Procurement Clerk', { CAN_APPROVE_RFA: false });
 const head = (department: string, user: string) => insert('DEPARTMENT_HEADS', { HEAD_ID: `h_${department}_${user}`, DEPARTMENT_ID: department, USER_ID: user, ACTIVE: true, CREATED_AT: stamp, UPDATED_AT: stamp });
 head('d_it', 'alona'); head('d_coe', 'coehead'); head('d_shs', 'shshead'); head('d_fin', 'raquel');
