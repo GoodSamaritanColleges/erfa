@@ -1031,3 +1031,19 @@ html { touch-action: manipulation; }
 .dialog-backdrop { animation-duration: .1s; }
 .dialog { animation-duration: .12s; }
 @media (prefers-reduced-motion: reduce) { .decision-note { animation: none; } .button:active:not(:disabled), .row-link:active, .sidebar-nav a:active, .mobile-nav a:active { transform: none; } }
+
+/* Attachment viewer: PDFs and pictures open inside eRFA, full screen on phones */
+.attachments .attachment-view { display: inline-flex; flex-direction: row; flex: 0 0 auto; align-items: center; gap: .3rem; margin-left: auto; color: var(--blue); font-weight: 650; font-size: var(--text-sm); white-space: nowrap; }
+.attachment-viewer { position: fixed; inset: 0; z-index: 300; display: flex; flex-direction: column; background: rgba(12,22,38,.92); animation: fade-in .1s ease-out; }
+.attachment-viewer > header { display: flex; align-items: center; gap: .6rem; padding: .6rem .8rem; background: #fff; border-bottom: 1px solid var(--line); }
+.attachment-viewer > header b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+.attachment-viewer-body { flex: 1; overflow: auto; padding: 1rem; display: flex; flex-direction: column; align-items: center; gap: 1rem; -webkit-overflow-scrolling: touch; }
+.attachment-viewer-pages { width: 100%; max-width: 900px; display: flex; flex-direction: column; align-items: center; gap: .75rem; }
+.attachment-viewer-pages canvas { display: block; max-width: 100%; height: auto; background: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+.attachment-viewer-body img { display: block; max-width: min(100%, 1100px); height: auto; background: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+.attachment-viewer-loading { display: flex; align-items: center; gap: .6rem; color: #fff; padding: 2rem; }
+.attachment-viewer .notice { max-width: 600px; }
+@media (max-width: 640px) { .attachment-viewer-body { padding: .5rem; } .attachment-viewer > header .button { padding: .5rem .7rem; } }
+@media (prefers-reduced-motion: reduce) { .attachment-viewer { animation: none; } }
+@media print { .attachment-viewer { display: none !important; } }
+.attachments .attachment-view svg { color: inherit !important; width: 16px; }

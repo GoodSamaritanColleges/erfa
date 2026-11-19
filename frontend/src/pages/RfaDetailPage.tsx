@@ -1,7 +1,8 @@
-import { ArrowLeft, Check, Download, Edit3, FileText, LoaderCircle, Printer, RotateCcw, Send, Trash2, XCircle } from 'lucide-react';
+import { ArrowLeft, Check, Download, Edit3, Eye, FileText, LoaderCircle, Printer, RotateCcw, Send, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, peek } from '../api';
+import { AttachmentViewer, fetchAttachment, saveBlob, viewKind } from './AttachmentViewer';
 import { dismissDecision, failedDecision, startDecision } from '../decisions';
 import { useAuth } from '../auth';
 import { Dialog, ErrorNotice, Spinner, StatusBadge, SuccessNotice } from '../components';
@@ -40,6 +41,7 @@ export function RfaDetailPage() {
   const [remarks, setRemarks] = useState('');
   const [working, setWorking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [viewing, setViewing] = useState<Attachment | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState('');
 
   const load = useCallback(() => {
@@ -92,17 +94,11 @@ export function RfaDetailPage() {
     finally { setWorking(false); setPending(''); }
   }
 
-  async function download(attachment: Attachment) {
-    try {
-      const file = await api<{ fileName: string; mimeType: string; base64: string }>('attachment.download', { attachmentId: attachment.ATTACHMENT_ID });
-      const bytes = Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = file.fileName;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Attachment download failed.'); }
+  // PDFs and pictures open in eRFA's viewer; other files (Word) download.
+  async function openAttachment(attachment: Attachment) {
+    if (viewKind(attachment) !== 'other') { setViewing(attachment); return; }
+    try { const file = await fetchAttachment(attachment); saveBlob(file.blob, file.fileName); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : 'Attachment download failed.'); }
   }
 
   if (loading && !detail) return <Spinner label="Loading RFA" />;
@@ -197,13 +193,13 @@ export function RfaDetailPage() {
 
       <DocumentSection title="Picture / Letter Attachment">
         <div className="attachments">
-          {attachments.length ? attachments.map((attachment) => <button key={attachment.ATTACHMENT_ID} onClick={() => void download(attachment)}>
+          {attachments.length ? attachments.map((attachment) => <button key={attachment.ATTACHMENT_ID} onClick={() => void openAttachment(attachment)} title={viewKind(attachment) === 'other' ? 'Download' : 'View'}>
             <FileText />
             <span>
               <b>{attachment.FILE_NAME}</b>
               <small>{(Number(attachment.SIZE_BYTES) / 1024 / 1024).toFixed(2)} MB · uploaded {dateTime(attachment.UPLOADED_AT)}</small>
             </span>
-            <Download />
+            {viewKind(attachment) === 'other' ? <Download aria-label="Download" /> : <span className="attachment-view"><Eye size={16} /> View</span>}
           </button>) : <p>No attachment submitted.</p>}
         </div>
       </DocumentSection>
@@ -296,6 +292,8 @@ export function RfaDetailPage() {
         </div>
       </div></div>
     </Dialog>}
+
+    {viewing && <AttachmentViewer attachment={viewing} onClose={() => setViewing(null)} />}
 
     {deleting && <Dialog title="Delete this RFA permanently?" onClose={() => setDeleting(false)}>
       <div className="dialog-body"><div>
