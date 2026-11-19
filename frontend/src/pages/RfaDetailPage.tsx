@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Download, Edit3, FileText, LoaderCircle, Printer, RotateCcw, Send, XCircle } from 'lucide-react';
+import { ArrowLeft, Check, Download, Edit3, FileText, LoaderCircle, Printer, RotateCcw, Send, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, peek } from '../api';
@@ -25,6 +25,7 @@ function savePdf(rfa: Rfa) {
 
 export function RfaDetailPage() {
   const { id = '' } = useParams();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const schoolYear = Number(searchParams.get('sy') || 0);
@@ -37,6 +38,8 @@ export function RfaDetailPage() {
   const [dialog, setDialog] = useState<'approve'|'return'|'disapprove'|null>(null);
   const [remarks, setRemarks] = useState('');
   const [working, setWorking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -76,6 +79,19 @@ export function RfaDetailPage() {
     finally { setWorking(false); }
   }
 
+  // Administrators only: permanently remove this RFA (used to clear test requests).
+  async function deleteThis() {
+    setWorking(true);
+    setError('');
+    setPending('Deleting the RFA…');
+    try {
+      await api('admin.rfa.delete', { rfaId: id });
+      setDeleting(false);
+      navigate(-1);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'The RFA could not be deleted.'); }
+    finally { setWorking(false); setPending(''); }
+  }
+
   async function download(attachment: Attachment) {
     try {
       const file = await api<{ fileName: string; mimeType: string; base64: string }>('attachment.download', { attachmentId: attachment.ATTACHMENT_ID });
@@ -93,6 +109,7 @@ export function RfaDetailPage() {
   if (!detail) return <><ErrorNotice message={error || 'RFA was not found.'} /><button className="button secondary" onClick={() => navigate('/rfas')}>Back to My RFAs</button></>;
 
   const { rfa, approvals, attachments, audit, permissions, financial, notedByNotApplicable, approvedByOrder = {} } = detail;
+  const deleteWord = rfa.RFA_NUMBER ? String(rfa.RFA_NUMBER) : 'DELETE';
   const approvedByWaitingMap = rfa.CURRENT_STEP === 'APPROVED_BY' ? approvedByWaiting(rfa, approvals, approvedByOrder) : new Map<string, string>();
   const isLegacyAssignment = rfa.CURRENT_MATRIX_ID === 'RFA_ASSIGNMENTS_V1';
   const isOfficialWorkflow = rfa.CURRENT_MATRIX_ID === 'RFA_FIXED_V3' || approvals.some((a) => a.STEP === 'REVIEWED_AND_NOTED');
@@ -121,6 +138,7 @@ export function RfaDetailPage() {
         <div className="header-actions">
           {pdfStatuses.has(rfa.STATUS) && <button className="button secondary" onClick={() => savePdf(rfa)}><Printer size={16} /> Download PDF</button>}
           {permissions.canEdit && <Link className="button secondary" to={`/rfa/${rfa.RFA_ID}/edit`}><Edit3 size={16} /> Edit</Link>}
+          {user?.IS_ADMIN && !detail.archived && <button className="button danger-outline" disabled={working} onClick={() => { setDeleteConfirm(''); setDeleting(true); }}><Trash2 size={16} /> Delete</button>}
         </div>
       </header>
       <ErrorNotice message={error} />
@@ -275,6 +293,21 @@ export function RfaDetailPage() {
             onClick={() => void decide()}>
             {dialog === 'approve' ? 'Confirm Approval' : dialog === 'return' ? 'Return to Requester' : 'Confirm Disapproval'}
           </button>
+        </div>
+      </div></div>
+    </Dialog>}
+
+    {deleting && <Dialog title="Delete this RFA permanently?" onClose={() => setDeleting(false)}>
+      <div className="dialog-body"><div>
+        <p>This removes <b>{rfaNumberLabel(rfa.RFA_NUMBER)}</b> “{rfa.REQUEST_TITLE || 'Untitled draft'}” for everyone: its approvals, history and email records. Attachments go to the Drive trash. This cannot be undone in eRFA.</p>
+        <p className="muted">Use this only for test or mistaken requests.</p>
+        <label className="field">
+          <span>Type <b>{deleteWord}</b> to confirm</span>
+          <input value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} autoFocus autoComplete="off" />
+        </label>
+        <div className="dialog-actions">
+          <button className="button ghost" onClick={() => setDeleting(false)}>Keep it</button>
+          <button className="button danger" disabled={working || deleteConfirm.trim().toUpperCase() !== deleteWord.toUpperCase()} onClick={() => void deleteThis()}><Trash2 size={15} /> Delete RFA</button>
         </div>
       </div></div>
     </Dialog>}

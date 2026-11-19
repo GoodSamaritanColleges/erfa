@@ -1,6 +1,7 @@
 import { AlertTriangle, BarChart3, Files, CheckCircle2, FilePlus2, FileText, Home, ListTodo, LoaderCircle, LogOut, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { Component, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import { api, onDataChanged, prefetch } from './api';
 import { useAuth } from './auth';
 import { GoogleSignInButton } from './googleSignIn';
@@ -104,12 +105,14 @@ export function SuccessNotice({ message }: { message: string }) {
 }
 
 export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
-  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
+  const dialog = <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
     <section className="dialog" role="dialog" aria-modal="true" aria-label={title}>
       <header><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Close"><X /></button></header>
       {children}
     </section>
   </div>;
+  // Drawn at the top of the page so no card or animated panel around it can clip or offset it.
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }
 
 /** Lists usually opened next; must match the payloads RfaListPage asks for. */
