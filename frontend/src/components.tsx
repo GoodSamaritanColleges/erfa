@@ -6,6 +6,7 @@ import { api, onDataChanged, prefetch } from './api';
 import { useAuth } from './auth';
 import { GoogleSignInButton } from './googleSignIn';
 import { statusLabel } from './format';
+import { useAppUpdates } from './updates';
 import type { Rfa, RfaStatus } from './types';
 
 export function Spinner({ label = 'Loading' }: { label?: string }) {
@@ -165,6 +166,7 @@ export function Layout() {
   const pending = usePendingCount(Boolean(user?.CAN_APPROVE_RFA), pathname);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   useWarmUp(user);
+  useAppUpdates(pathname);
   // Each page opens at the top instead of keeping the previous page's scroll position.
   useEffect(() => { setAdminMenuOpen(false); window.scrollTo(0, 0); }, [pathname]);
   useEffect(() => {
