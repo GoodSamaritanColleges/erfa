@@ -1012,3 +1012,22 @@ thead th { background: #f6f8fc; color: #45526a; }
 
 /* Progress note while a decision is being saved */
 .notice.saving { display: flex; align-items: center; gap: .6rem; background: var(--tint); color: var(--brand); border: 1px solid var(--line); }
+
+/* For My Action: notes for decisions saving in the background */
+.decision-notes { display: grid; gap: .5rem; margin-bottom: 1rem; }
+.decision-note { align-items: center; margin-bottom: 0; animation: fade-in .15s ease-out; }
+.decision-note > span { flex: 1; }
+.decision-note .icon-button { min-width: 28px; min-height: 28px; padding: .2rem; color: inherit; }
+.decision-note.saving { background: var(--tint); color: var(--brand); border: 1px solid var(--line); }
+.decision-note.done { background: #ecfdf3; color: #18472a; border: 1px solid #b8e0c4; }
+.decision-note.failed { background: #fef3f2; color: #7a1e20; border: 1px solid #f0b4b8; }
+
+/* Snappier feel: instant press feedback, no tap delay on phones, quicker page and dialog entrances */
+html { touch-action: manipulation; }
+.button:active:not(:disabled), .row-link:active, .sidebar-nav a:active, .mobile-nav a:active { transform: scale(.97); }
+.button { transition: background .12s, border-color .12s, color .12s, box-shadow .12s, transform .06s; }
+.page > * { animation-duration: .12s; }
+@keyframes page-in { from { opacity: .4; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+.dialog-backdrop { animation-duration: .1s; }
+.dialog { animation-duration: .12s; }
+@media (prefers-reduced-motion: reduce) { .decision-note { animation: none; } .button:active:not(:disabled), .row-link:active, .sidebar-nav a:active, .mobile-nav a:active { transform: none; } }

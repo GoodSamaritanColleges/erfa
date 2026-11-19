@@ -7,6 +7,7 @@ import { useAuth } from './auth';
 import { GoogleSignInButton } from './googleSignIn';
 import { statusLabel } from './format';
 import { useAppUpdates } from './updates';
+import { hiddenFromQueue, onDecisionsChanged } from './decisions';
 import type { Rfa, RfaStatus } from './types';
 
 export function Spinner({ label = 'Loading' }: { label?: string }) {
@@ -43,7 +44,8 @@ function usePendingCount(enabled: boolean, pathname: string): number {
     let alive = true;
     const load = () => {
       if (document.visibilityState === 'hidden') return;
-      api<Rfa[]>('rfa.forApproval').then((rows) => { if (alive) setCount(Array.isArray(rows) ? rows.length : 0); }).catch(() => undefined);
+      const startedAt = Date.now();
+      api<Rfa[]>('rfa.forApproval').then((rows) => { if (alive) setCount(Array.isArray(rows) ? rows.filter((row) => !hiddenFromQueue(row.RFA_ID, startedAt)).length : 0); }).catch(() => undefined);
     };
     load();
     const timer = window.setInterval(load, PENDING_REFRESH_MS);
@@ -51,7 +53,9 @@ function usePendingCount(enabled: boolean, pathname: string): number {
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
     const stopListening = onDataChanged(load);
-    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); stopListening(); };
+    // A decision that failed puts its RFA back in the queue, so count again.
+    const stopDecisions = onDecisionsChanged(load);
+    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); stopListening(); stopDecisions(); };
   }, [enabled, pathname]);
   return count;
 }

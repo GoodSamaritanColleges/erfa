@@ -2,6 +2,7 @@ import { ArrowLeft, Check, Download, Edit3, FileText, LoaderCircle, Printer, Rot
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, peek } from '../api';
+import { dismissDecision, failedDecision, startDecision } from '../decisions';
 import { useAuth } from '../auth';
 import { Dialog, ErrorNotice, Spinner, StatusBadge, SuccessNotice } from '../components';
 import { date, dateTime, displayName, expenseClassificationLabel, money, rfaNumberLabel, schoolYearLabel, stepLabel } from '../format';
@@ -51,26 +52,25 @@ export function RfaDetailPage() {
 
   useEffect(load, [load]);
 
-  // The dialog closes as soon as the decision is confirmed and a progress note shows while it
-  // saves; if saving fails, the dialog reopens with the remarks kept.
-  async function decide() {
-    if (!dialog) return;
+  // A decision saves in the background: the approver goes straight back to For My Action,
+  // which shows it being recorded. If it fails, this page offers it again with the remarks kept.
+  function decide() {
+    if (!dialog || !detail) return;
     const action = dialog;
+    const label = detail.rfa.RFA_NUMBER ? rfaNumberLabel(detail.rfa.RFA_NUMBER) : (detail.rfa.REQUEST_TITLE || 'the RFA');
     setDialog(null);
-    setWorking(true);
-    setError('');
-    setSuccess('');
-    setPending(action === 'approve' ? 'Recording your approval…' : action === 'return' ? 'Returning the RFA for revision…' : 'Recording the disapproval…');
-    try {
-      await api(`rfa.${action}`, { rfaId: id, remarks });
-      setRemarks('');
-      setSuccess(action === 'approve' ? 'Approval recorded and the workflow advanced.' : `RFA ${action === 'return' ? 'returned for revision' : 'disapproved'}.`);
-      load();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The action failed.');
-      setDialog(action);
-    } finally { setWorking(false); setPending(''); }
+    void startDecision(id, label, action, remarks).catch(() => undefined);
+    setRemarks('');
+    navigate('/approvals');
   }
+
+  useEffect(() => {
+    const failed = failedDecision(id);
+    if (!failed) return;
+    setError(`Your decision was not saved: ${failed.error ?? 'please try again.'}`);
+    setRemarks(failed.remarks);
+    dismissDecision(id);
+  }, [id]);
 
   async function transition(action: 'implementation'|'close') {
     setWorking(true);
@@ -290,7 +290,7 @@ export function RfaDetailPage() {
           <button className="button ghost" onClick={() => setDialog(null)}>Cancel</button>
           <button className={`button ${dialog === 'disapprove' ? 'danger' : 'primary'}`}
             disabled={working || (dialog !== 'approve' && remarks.trim().length < 3)}
-            onClick={() => void decide()}>
+            onClick={decide}>
             {dialog === 'approve' ? 'Confirm Approval' : dialog === 'return' ? 'Return to Requester' : 'Confirm Disapproval'}
           </button>
         </div>
