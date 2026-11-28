@@ -82,6 +82,12 @@ function forgetAfterChange(action: string, payload: Record<string, unknown>): vo
 
 /** The signed-in user from earlier in this tab, so a reload can open the app at once. */
 export function peekSession<T>(): T | undefined { return storedSession as T | undefined; }
+/** Keep an answer that came back with a change (such as an RFA's page after saving it) so it shows at once. */
+export function remember(action: string, payload: Record<string, unknown>, data: unknown): void {
+  lastGood.set(viewKey(action, payload), data);
+  persistSoon();
+}
+
 /** Last data loaded for this read during this visit, or undefined. Pages show it while refreshing. */
 export function peek<T>(action: string, payload: Record<string, unknown> = {}): T | undefined {
   return lastGood.get(viewKey(action, payload)) as T | undefined;

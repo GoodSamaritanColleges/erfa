@@ -1241,9 +1241,10 @@ function rfaFolder(rfa: RfaRecord): GoogleAppsScript.Drive.Folder {
   return folder;
 }
 
-export function uploadAttachment(user: SessionUser, payload: Record<string, unknown>): SheetRecord {
-  const rfa = getRfa(String(payload.rfaId ?? ''));
-  assertOwnerEditable(user, rfa);
+type CheckedUpload = { fileName: string; mimeType: string; bytes: GoogleAppsScript.Byte[] };
+
+/** Check one new attachment (PDF only, real PDF content, within the size limit) without saving it. */
+function checkUpload(payload: Record<string, unknown>): CheckedUpload {
   const fileName = String(payload.fileName ?? '').replace(/[\\/:*?"<>|]/g, '_').trim();
   const mimeType = String(payload.mimeType ?? '');
   const base64 = String(payload.base64 ?? '');
@@ -1253,6 +1254,11 @@ export function uploadAttachment(user: SessionUser, payload: Record<string, unkn
   if (!looksLikePdf(bytes)) businessError(`${fileName} is not a PDF file.`);
   const max = Number(getSetting('MAX_ATTACHMENT_BYTES') || 10000000);
   if (!bytes.length || bytes.length > max) businessError(`Attachment must be between 1 byte and ${Math.round(max / 1000000)} MB.`);
+  return { fileName, mimeType, bytes };
+}
+
+function storeUpload(user: SessionUser, rfa: RfaRecord, upload: CheckedUpload): SheetRecord {
+  const { fileName, mimeType, bytes } = upload;
   const file = rfaFolder(rfa).createFile(Utilities.newBlob(bytes, mimeType, fileName));
   file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.VIEW);
   const record = {
@@ -1263,6 +1269,29 @@ export function uploadAttachment(user: SessionUser, payload: Record<string, unkn
   audit('ATTACHMENT_UPLOADED', user, rfa.RFA_ID, rfa.STATUS, rfa.STATUS, fileName, { mimeType, size: bytes.length });
   const { DRIVE_FILE_ID: _hidden, ...safe } = record;
   return safe;
+}
+
+export function uploadAttachment(user: SessionUser, payload: Record<string, unknown>): SheetRecord {
+  const rfa = getRfa(String(payload.rfaId ?? ''));
+  assertOwnerEditable(user, rfa);
+  return storeUpload(user, rfa, checkUpload(payload));
+}
+
+/**
+ * Save an RFA in one request: create or update it, attach any new PDFs, submit or resubmit
+ * when asked, and send back its page so it opens at once. Every file is checked before
+ * anything is saved, so a bad file never leaves a half-saved draft behind.
+ */
+export function saveRfaInOneGo(user: SessionUser, payload: Record<string, unknown>): Record<string, unknown> {
+  const files = Array.isArray(payload.files) ? (payload.files as Record<string, unknown>[]) : [];
+  const uploads = files.map(checkUpload);
+  const rfaId = String(payload.rfaId ?? '');
+  let rfa = rfaId ? updateRfa(user, payload) : createRfa(user, payload);
+  for (const upload of uploads) storeUpload(user, rfa, upload);
+  if (payload.submit === true) rfa = submitRfa(user, rfa.RFA_ID, rfa.STATUS === 'RETURNED');
+  let detail: Record<string, unknown> | null = null;
+  try { detail = detailRfa(user, rfa.RFA_ID); } catch { detail = null; } // the page loads it normally instead
+  return { rfa, detail };
 }
 
 export function downloadAttachment(user: SessionUser, attachmentId: string): SheetRecord {

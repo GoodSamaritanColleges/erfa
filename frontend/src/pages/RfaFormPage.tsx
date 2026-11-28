@@ -1,13 +1,15 @@
 import { ArrowLeft, Check, FileText, LoaderCircle, Paperclip, Save, Send, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, fileToBase64 } from '../api';
+import { api, fileToBase64, remember } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNotice, Spinner } from '../components';
 import { currentSchoolYear, dateInputValue, displayName, isFiscalYear, money, schoolYearLabel } from '../format';
 import type { ApprovalAssignments, ApprovalSection, Department, EligibleApprover, EmployeeDirectory, Rfa, RfaDetail } from '../types';
 
 const MAX_FILE_BYTES = 10 * 1000 * 1000;
+// Up to this many bytes of files go along with the save itself (Google accepts large requests).
+const ONE_GO_MAX_BYTES = 20 * 1000 * 1000;
 
 interface FormState {
   requestTitle: string;
@@ -150,6 +152,18 @@ export function RfaFormPage() {
             includeProcurement: form.includeProcurement,
             notedByNotApplicable: notedByNa
           };
+      // Usual case: save, attach the PDFs and submit in ONE request (each request to Google costs
+      // over a second), and get the RFA's page back with it so it opens at once.
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes <= ONE_GO_MAX_BYTES) {
+        setProgress(files.length ? `Uploading ${files.length === 1 ? 'the file' : `${files.length} files`} and ${submit ? 'submitting' : 'saving'}…` : submit ? 'Submitting…' : 'Saving…');
+        const encoded = await Promise.all(files.map(async (file) => ({ fileName: file.name, mimeType: 'application/pdf', base64: await fileToBase64(file) })));
+        const saved = await api<{ rfa: Rfa; detail: unknown }>('rfa.save', { ...(existing ? { rfaId: existing.RFA_ID } : {}), ...payload, files: encoded, submit });
+        if (saved.detail) remember('rfa.detail', { rfaId: saved.rfa.RFA_ID }, saved.detail);
+        navigate(`/rfa/${saved.rfa.RFA_ID}`, { replace: true });
+        return;
+      }
+      // Very large sets of files: save first, then upload them separately.
       const rfa = existing ? await api<Rfa>('rfa.update', { rfaId: existing.RFA_ID, ...payload }) : await api<Rfa>('rfa.create', payload);
       // Upload up to three files at a time (each is its own request), showing progress.
       if (files.length) {
