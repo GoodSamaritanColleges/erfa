@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalIsoDate, formatRfaNumber, isAssignedSectionComplete, nextAssignedSection, nextAssignedStageAfterAction, selectNextApprover, validateExpenseClassification, validateRfaInput } from '../src/core';
+import { canonicalIsoDate, formatRfaNumber, looksLikePdf, isAssignedSectionComplete, nextAssignedSection, nextAssignedStageAfterAction, selectNextApprover, validateExpenseClassification, validateRfaInput } from '../src/core';
 import { LEGACY_APPROVAL_SECTIONS } from '../src/constants';
 import type { MatrixRecord, UserRecord } from '../src/types';
 
@@ -87,5 +87,13 @@ describe('eRFA workflow core', () => {
     expect(nextAssignedStageAfterAction(assigned, { RECOMMENDING_APPROVAL: 2, REVIEWED_AND_NOTED: 1, APPROVED_BY: 0 }, 1)).toBe('REVIEWED_AND_NOTED');
     expect(nextAssignedStageAfterAction(assigned, { RECOMMENDING_APPROVAL: 2, REVIEWED_AND_NOTED: 2, APPROVED_BY: 0 }, 1)).toBe('APPROVED_BY');
     expect(nextAssignedStageAfterAction(assigned, { RECOMMENDING_APPROVAL: 2, REVIEWED_AND_NOTED: 2, APPROVED_BY: 2 }, 2)).toBeUndefined();
+  });
+
+  it('accepts only real PDF content for new attachments', () => {
+    const bytes = (text: string) => Array.from(text, (char) => char.charCodeAt(0));
+    expect(looksLikePdf(bytes('%PDF-1.7'))).toBe(true);
+    expect(looksLikePdf([0xff, 0xd8, 0xff, 0xe0])).toBe(false); // JPEG renamed to .pdf
+    expect(looksLikePdf([0x50, 0x4b, 0x03, 0x04])).toBe(false); // DOCX
+    expect(looksLikePdf([])).toBe(false);
   });
 });

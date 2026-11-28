@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, FileText, Paperclip, Save, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, FileText, LoaderCircle, Paperclip, Save, Send, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fileToBase64 } from '../api';
@@ -6,6 +6,8 @@ import { useAuth } from '../auth';
 import { ErrorNotice, Spinner } from '../components';
 import { currentSchoolYear, dateInputValue, displayName, isFiscalYear, money, schoolYearLabel } from '../format';
 import type { ApprovalAssignments, ApprovalSection, Department, EligibleApprover, EmployeeDirectory, Rfa, RfaDetail } from '../types';
+
+const MAX_FILE_BYTES = 10 * 1000 * 1000;
 
 interface FormState {
   requestTitle: string;
@@ -64,6 +66,8 @@ export function RfaFormPage() {
   const [usesLegacyWorkflow, setUsesLegacyWorkflow] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [fileNote, setFileNote] = useState('');
   const [loading, setLoading] = useState(Boolean(id));
   const [departments, setDepartments] = useState<Department[]>([]);
   const [deptSearch, setDeptSearch] = useState('');
@@ -147,11 +151,38 @@ export function RfaFormPage() {
             notedByNotApplicable: notedByNa
           };
       const rfa = existing ? await api<Rfa>('rfa.update', { rfaId: existing.RFA_ID, ...payload }) : await api<Rfa>('rfa.create', payload);
-      for (const file of files) await api('attachment.upload', { rfaId: rfa.RFA_ID, fileName: file.name, mimeType: file.type, base64: await fileToBase64(file) });
+      // Upload up to three files at a time (each is its own request), showing progress.
+      if (files.length) {
+        let done = 0;
+        setProgress(`Uploading ${files.length === 1 ? 'the file' : `files (0 of ${files.length})`}…`);
+        const queue = [...files];
+        const worker = async () => {
+          for (let file = queue.shift(); file; file = queue.shift()) {
+            await api('attachment.upload', { rfaId: rfa.RFA_ID, fileName: file.name, mimeType: 'application/pdf', base64: await fileToBase64(file) });
+            done += 1;
+            if (files.length > 1) setProgress(`Uploading files (${done} of ${files.length})…`);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, files.length) }, worker));
+      }
+      if (submit) setProgress('Submitting…');
       if (submit) await api(existing?.STATUS === 'RETURNED' ? 'rfa.resubmit' : 'rfa.submit', { rfaId: rfa.RFA_ID });
       navigate(`/rfa/${rfa.RFA_ID}`, { replace: true });
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'The RFA could not be saved.'); }
-    finally { setSaving(false); }
+    finally { setSaving(false); setProgress(''); }
+  }
+
+  /** Keep only PDFs of 10 MB or less, and say at once why any other file was left out. */
+  function pickFiles(list: FileList | null) {
+    const picked = Array.from(list ?? []);
+    const ok = picked.filter((file) => (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) && file.size > 0 && file.size <= MAX_FILE_BYTES);
+    const notPdf = picked.filter((file) => !(file.type === 'application/pdf' || /\.pdf$/i.test(file.name)));
+    const tooBig = picked.filter((file) => !notPdf.includes(file) && (file.size > MAX_FILE_BYTES || file.size === 0));
+    setFiles(ok);
+    setFileNote([
+      notPdf.length ? `Only PDF files can be attached, so ${notPdf.map((file) => file.name).join(', ')} ${notPdf.length === 1 ? 'was' : 'were'} left out. Save pictures or Word files as PDF first.` : '',
+      tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} ${tooBig.length === 1 ? 'is' : 'are'} empty or over 10 MB.` : ''
+    ].filter(Boolean).join(' '));
   }
 
   const onSubmit = (event: FormEvent) => { event.preventDefault(); void persist(true); };
@@ -197,6 +228,7 @@ export function RfaFormPage() {
       </div>
     </header>
     <ErrorNotice message={error} />
+    {progress && <div className="notice saving" role="status"><LoaderCircle size={18} className="spin" />{progress}</div>}
     <form className="rfa-form" onSubmit={onSubmit}>
       <section className="form-card">
         <div className="section-title">
@@ -297,14 +329,15 @@ export function RfaFormPage() {
       <section className="form-card">
         <div className="section-title">
           <span>05</span>
-          <div><h2>Picture / Letter Attachment</h2><p>Files are stored privately in the configured Google Drive folder.</p></div>
+          <div><h2>Attachments (PDF)</h2><p>Quotations, letters and pictures, saved as PDF. Files are stored privately in the school's Google Drive.</p></div>
         </div>
         <label className="upload-zone">
           <Paperclip />
           <b>Choose supporting files</b>
-          <span>PDF, JPG, PNG, DOC, or DOCX - up to 10 MB each</span>
-          <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+          <span>PDF only - up to 10 MB each</span>
+          <input type="file" multiple accept=".pdf,application/pdf" onChange={(e) => pickFiles(e.target.files)} />
         </label>
+        {fileNote && <p className="field-note warn" role="alert">{fileNote}</p>}
         {files.length > 0 && <ul className="file-list">{files.map((file) => <li key={`${file.name}-${file.size}`}>
           <FileText size={16} />
           <span>{file.name}<small>{(file.size / 1024 / 1024).toFixed(2)} MB</small></span>

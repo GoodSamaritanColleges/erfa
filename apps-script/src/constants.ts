@@ -106,10 +106,5 @@ export const DEFAULT_SETTINGS = [
   ['PRESIDENT_EMAIL', '', 'Email of the President role (used only while that role is unassigned; follows Approval settings)']
 ] as const;
 
-export const ALLOWED_ATTACHMENT_TYPES = [
-  'application/pdf',
-  'image/jpeg',
-  'image/png',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-];
+/** New attachments must be PDF. Files attached earlier in other formats stay and still open. */
+export const ALLOWED_ATTACHMENT_TYPES = ['application/pdf'];

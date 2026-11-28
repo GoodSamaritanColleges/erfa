@@ -163,3 +163,8 @@ export function nextAssignedStageAfterAction(
   if (current && !isAssignedSectionComplete(assignedCounts[current] ?? 0, approvedCounts[current] ?? 0)) return current;
   return nextAssignedSection(assignedCounts, currentIndex + 1, sections);
 }
+
+/** A real PDF starts with "%PDF" (bytes 37 80 68 70); this stops a renamed picture or Word file. */
+export function looksLikePdf(bytes: ArrayLike<number>): boolean {
+  return bytes.length >= 4 && bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70;
+}
