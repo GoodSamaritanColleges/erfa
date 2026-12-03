@@ -242,7 +242,9 @@ export function RfaFormPage() {
   const selectedInvolvedHeads = form.involvedDepartmentIds.flatMap((id) => headsForDept(id).map((h) => ({ deptId: id, name: h.fullName })));
   const reviewedPreviewNames = (() => {
     const base = (fixedRoute?.assignments?.REVIEWED_AND_NOTED ?? []).map((p) => p.FULL_NAME);
-    const extra = selectedInvolvedHeads.map((h) => h.name);
+    // A final approver who heads an involved department signs only in Approved By.
+    const finalNames = new Set((fixedRoute?.assignments?.APPROVED_BY ?? []).map((p) => p.FULL_NAME));
+    const extra = selectedInvolvedHeads.map((h) => h.name).filter((name) => !finalNames.has(name));
     const principal = form.includePrincipal && fixedRoute?.isJhsOrShs ? [fixedRoute.principalName || 'JHS/SHS Principal'] : [];
     return Array.from(new Set([...base, ...extra, ...principal]));
   })();
@@ -413,7 +415,8 @@ export function RfaFormPage() {
           <RouteStage title="Prepared By" names={[existing?.REQUESTED_BY || user?.FULL_NAME || 'Requester']} note={existing?.POSITION || user?.POSITION || ''} />
           <RouteStage title="Recommending Approval" names={fixedRoute?.mustPickRecommender
             ? (fixedRoute.alternateCandidates ?? []).filter((p) => p.USER_ID === form.recommendingAlternateUserId).map((p) => p.FULL_NAME)
-            : (fixedRoute?.assignments?.RECOMMENDING_APPROVAL ?? []).map((p) => p.FULL_NAME)} />
+            : (fixedRoute?.assignments?.RECOMMENDING_APPROVAL ?? []).map((p) => p.FULL_NAME)}
+            empty={fixedRoute?.requestingHeadCount ? 'Skipped - your department head signs in Approved By' : undefined} />
           <RouteStage title="Reviewed and Noted By" names={reviewedPreviewNames} />
           <RouteStage title="Approved By" names={(fixedRoute?.assignments?.APPROVED_BY ?? []).map((p) => p.FULL_NAME)} />
         </div>
@@ -453,10 +456,10 @@ export function RfaFormPage() {
   </>;
 }
 
-function RouteStage({ title, names, note }: { title: string; names: string[]; note?: string }) {
+function RouteStage({ title, names, note, empty = 'Pending configuration' }: { title: string; names: string[]; note?: string; empty?: string }) {
   return <div className="route-stage">
     <b>{title}</b>
-    {names.length ? <ul>{names.map((name, i) => <li key={`${name}-${i}`}>{displayName(name)}</li>)}</ul> : <small>Pending configuration</small>}
+    {names.length ? <ul>{names.map((name, i) => <li key={`${name}-${i}`}>{displayName(name)}</li>)}</ul> : <small>{empty}</small>}
     {note ? <span>{note}</span> : null}
   </div>;
 }

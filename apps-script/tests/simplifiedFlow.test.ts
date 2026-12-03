@@ -172,6 +172,28 @@ describe('Saving in one request', () => {
   });
 });
 
+describe('A final approver who also heads departments signs only once', () => {
+  it('leaves them out of Reviewed and Noted when their department is involved', () => {
+    seedOfficial({ requestingDeptId: 'it', heads: { it: ['itHead'] }, involvedHeads: { hr: ['ana', 'hrHead'] } });
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ requestedAmount: '10000', budgetAllocation: 10000, involvedDepartmentIds: ['hr'] }));
+    submitRfa(req, draft.RFA_ID);
+    const all = (section: string) => (sheets.get('RFA_APPROVALS') || []).filter((r) => r.RFA_ID === draft.RFA_ID && r.STEP === section).map((r) => String(r.APPROVER_USER_ID));
+    expect(all('REVIEWED_AND_NOTED').sort()).toEqual(['hrHead', 'ofelia']);
+    expect(all('APPROVED_BY')).toContain('ana');
+  });
+
+  it('skips Recommending Approval when the only department head is a final approver', () => {
+    seedOfficial({ requestingDeptId: 'it', heads: { it: ['ana'] }, involvedHeads: { hr: ['hrHead'] } });
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ requestedAmount: '10000', budgetAllocation: 10000 }));
+    submitRfa(req, draft.RFA_ID);
+    expect(status(draft.RFA_ID)).toBe('PENDING_REVIEW');
+    expect(assignmentsFor(draft.RFA_ID, 'RECOMMENDING_APPROVAL')).toEqual([]);
+    expect(assignmentsFor(draft.RFA_ID, 'APPROVED_BY')).toContain('ana');
+  });
+});
+
 describe('Removing a wrong attachment', () => {
   it('lets the requester remove a file while the RFA is a draft, then locks files once submitted', () => {
     const trashed: string[] = [];

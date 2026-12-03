@@ -645,6 +645,13 @@ function resolveOfficialAssignments(
   addDistinct(approved, roleHolders('APPROVED_BY', conditional, ' for this request'));
   assignments.APPROVED_BY = approved;
 
+  // Everyone signs once. A final approver (e.g. a VP or the President) who also heads a
+  // department stays only in Approved By, so they are not asked to approve the same RFA
+  // earlier as Recommending or Reviewed and Noted. A stage left empty is passed over.
+  const finalIds = new Set(approved.map((person) => person.USER_ID));
+  assignments.RECOMMENDING_APPROVAL = assignments.RECOMMENDING_APPROVAL.filter((person) => !finalIds.has(person.USER_ID));
+  assignments.REVIEWED_AND_NOTED = assignments.REVIEWED_AND_NOTED.filter((person) => !finalIds.has(person.USER_ID));
+
   return { assignments, involvedDepartmentNames: involvedNames, alternateName };
 }
 
@@ -738,7 +745,8 @@ export function fixedRoutePreview(user: SessionUser): Record<string, unknown> {
   for (const d of departments) {
     for (const h of getDepartmentHeads(d.DEPARTMENT_ID, usersById, user.EMAIL, user.USER_ID, false)) allHeadIds.add(h.USER_ID);
   }
-  const alternateCandidates = Array.from(allHeadIds).map((id) => usersById.get(id)).filter((u): u is UserRecord => !!u && isValidApprover(u, user.EMAIL, user.USER_ID)).map((u) => toEligible(u, deptNameMap));
+  const finalIds = new Set(assignments.APPROVED_BY.map((person) => person.USER_ID));
+  const alternateCandidates = Array.from(allHeadIds).filter((id) => !finalIds.has(id)).map((id) => usersById.get(id)).filter((u): u is UserRecord => !!u && isValidApprover(u, user.EMAIL, user.USER_ID)).map((u) => toEligible(u, deptNameMap));
   return {
     assignments, heads, departments,
     requestingDepartment: department,
