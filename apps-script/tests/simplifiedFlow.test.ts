@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { commitApprovedFinancialRfa, expenseMonitoringReport, financialDetail, financialRfaFields, summarizeBudget } from '../src/budget';
-import { allRfasScope, createRfa, decideRfa, detailRfa, fixedRoutePreview, listActedByMe, listAllRfas, listForApproval, listRfas, saveRfaInOneGo, submitRfa, transitionCloseout } from '../src/workflow';
+import { allRfasScope, createRfa, decideRfa, detailRfa, fixedRoutePreview, listActedByMe, listAllRfas, listForApproval, listRfas, removeAttachment, saveRfaInOneGo, submitRfa, transitionCloseout } from '../src/workflow';
 import type { BudgetTransactionRecord, DepartmentBudgetRecord, RfaRecord, SessionUser, SheetRecord } from '../src/types';
 
 const sheets = new Map<string, SheetRecord[]>();
@@ -11,6 +11,7 @@ vi.mock('../src/store', () => ({
   all: vi.fn((name: string) => (sheets.get(name) || []).map((row) => ({ ...row }))),
   allTail: vi.fn((name: string, limit: number) => (sheets.get(name) || []).slice(-limit).map((row) => ({ ...row }))),
   findBy: vi.fn((name: string, key: string, value: string) => sheets.get(name)?.find((row) => String(row[key]) === value)),
+  deleteBy: vi.fn((name: string, key: string, value: string) => { const rows = sheets.get(name) || []; sheets.set(name, rows.filter((row) => String(row[key]) !== value)); return rows.length !== (sheets.get(name) || []).length; }),
   insert: vi.fn((name: string, row: SheetRecord) => { sheets.set(name, [...(sheets.get(name) || []), row]); }),
   updateBy: vi.fn((name: string, key: string, value: string, update: SheetRecord) => { const row = sheets.get(name)?.find((item) => String(item[key]) === value); if (!row) throw new Error('Missing test row'); Object.assign(row, update); }),
   getSetting: vi.fn((key: string) => settings.get(key) || ''),
@@ -167,6 +168,28 @@ describe('Saving in one request', () => {
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString('base64');
     expect(() => saveRfaInOneGo(req, { ...input({ requestTitle: 'Second' }), files: [{ fileName: 'photo.pdf', mimeType: 'application/pdf', base64: jpeg }], submit: true })).toThrow('is not a PDF');
     expect(sheets.get('RFA')).toHaveLength(1); // nothing half-saved
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('Removing a wrong attachment', () => {
+  it('lets the requester remove a file while the RFA is a draft, then locks files once submitted', () => {
+    const trashed: string[] = [];
+    vi.stubGlobal('DriveApp', { getFileById: (id: string) => ({ setTrashed: () => { trashed.push(id); } }) });
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ requestedAmount: '10000', budgetAllocation: 10000 }));
+    const file = (id: string) => ({ ATTACHMENT_ID: id, RFA_ID: draft.RFA_ID, FILE_NAME: `${id}.pdf`, DRIVE_FILE_ID: `drive_${id}`, MIME_TYPE: 'application/pdf' });
+    sheets.set('RFA_ATTACHMENTS', [file('att_wrong'), file('att_right')]);
+
+    expect(() => removeAttachment(namedUser('someone', 'Someone Else'), { attachmentId: 'att_wrong' })).toThrow('Only the requester');
+    expect(removeAttachment(req, { attachmentId: 'att_wrong' })).toEqual({ removed: 'att_wrong' });
+    expect((sheets.get('RFA_ATTACHMENTS') || []).map((row) => row.ATTACHMENT_ID)).toEqual(['att_right']);
+    expect(trashed).toEqual(['drive_att_wrong']);
+    expect((sheets.get('RFA_AUDIT') || []).some((row) => row.ACTION === 'ATTACHMENT_REMOVED' && row.REMARKS === 'att_wrong.pdf')).toBe(true);
+
+    submitRfa(req, draft.RFA_ID);
+    expect(() => removeAttachment(req, { attachmentId: 'att_right' })).toThrow('Only draft or returned');
+    expect(() => removeAttachment(req, { attachmentId: 'att_missing' })).toThrow('not found');
     vi.unstubAllGlobals();
   });
 });

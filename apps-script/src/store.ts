@@ -328,6 +328,19 @@ export function saveRfaSectionAssignments(rfaId: string, rfaNumber: string, sect
   assignments.forEach((assignment) => insertRfaAssignment(rfaId, rfaNumber, section, assignment));
 }
 
+/** Delete the one row whose `key` equals `value`. Returns false if there was none. */
+export function deleteBy(name: keyof typeof SHEETS, key: string, value: string): boolean {
+  const sheet = getSheet(name);
+  const headers = [...SHEETS[name]] as string[];
+  const keyIndex = headers.indexOf(key);
+  if (keyIndex < 0) throw new Error(`Unknown key ${key} for ${name}.`);
+  const values = sheet.getLastRow() < 2 ? [] : sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues();
+  const rowIndex = values.findIndex((row) => String(row[keyIndex]) === value);
+  if (rowIndex >= 0) sheet.deleteRow(rowIndex + 2);
+  invalidateSheetCache(name);
+  return rowIndex >= 0;
+}
+
 /** Remove only unacted assignment markers before a draft or returned RFA is resaved. */
 export function clearPendingRfaAssignments(rfaId: string): void {
   const sheet = getSheet('RFA_APPROVALS');

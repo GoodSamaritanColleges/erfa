@@ -36,6 +36,13 @@ export function updateBy(name: SheetName, key: string, value: string, updates: S
   Object.assign(row, updates);
 }
 
+export function deleteBy(name: SheetName, key: string, value: string): boolean {
+  const rows = table(name);
+  const kept = rows.filter((item) => String(item[key]) !== value);
+  tables.set(name, kept);
+  return kept.length !== rows.length;
+}
+
 export function getSetting(key: string): string { return String(table('SETTINGS').find((row) => row.KEY === key)?.VALUE ?? ''); }
 export function setSetting(key: string, value: string, description = ''): void {
   const row = table('SETTINGS').find((item) => item.KEY === key);

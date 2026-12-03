@@ -1,11 +1,12 @@
-import { ArrowLeft, Check, FileText, LoaderCircle, Paperclip, Save, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, Eye, FileText, LoaderCircle, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fileToBase64, remember } from '../api';
 import { useAuth } from '../auth';
-import { ErrorNotice, Spinner } from '../components';
+import { Dialog, ErrorNotice, Spinner } from '../components';
+import { AttachmentViewer, viewKind } from './AttachmentViewer';
 import { currentSchoolYear, dateInputValue, displayName, isFiscalYear, money, schoolYearLabel } from '../format';
-import type { ApprovalAssignments, ApprovalSection, Department, EligibleApprover, EmployeeDirectory, Rfa, RfaDetail } from '../types';
+import type { ApprovalAssignments, ApprovalSection, Attachment, Department, EligibleApprover, EmployeeDirectory, Rfa, RfaDetail } from '../types';
 
 const MAX_FILE_BYTES = 10 * 1000 * 1000;
 // Up to this many bytes of files go along with the save itself (Google accepts large requests).
@@ -62,6 +63,10 @@ export function RfaFormPage() {
   const [form, setForm] = useState<FormState>(blank);
   const [existing, setExisting] = useState<Rfa | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [saved, setSaved] = useState<Attachment[]>([]);
+  const [confirmRemove, setConfirmRemove] = useState<Attachment | null>(null);
+  const [removing, setRemoving] = useState('');
+  const [viewing, setViewing] = useState<Attachment | null>(null);
   const [employees, setEmployees] = useState<EmployeeDirectory>([]);
   const [assignments, setAssignments] = useState<ApprovalAssignments>(emptyLegacyAssignments);
   const [notedByNa, setNotedByNa] = useState(false);
@@ -77,9 +82,10 @@ export function RfaFormPage() {
 
   useEffect(() => {
     if (!id) return;
-    void api<RfaDetail>('rfa.detail', { rfaId: id }).then(({ rfa, permissions, approvals, notedByNotApplicable, financial }) => {
+    void api<RfaDetail>('rfa.detail', { rfaId: id }).then(({ rfa, permissions, approvals, attachments, notedByNotApplicable, financial }) => {
       if (!permissions.canEdit) throw new Error('This RFA is not editable.');
       setExisting(rfa);
+      setSaved(attachments || []);
       const requested = rfa.REQUESTED_AMOUNT ? String(rfa.REQUESTED_AMOUNT / 100) : (rfa.BUDGET_ALLOCATION ? String(rfa.BUDGET_ALLOCATION) : '');
       const involvedIds = (rfa.INVOLVED_DEPARTMENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
       if (!involvedIds.length && rfa.INVOLVED_DEPARTMENT_ID) involvedIds.push(rfa.INVOLVED_DEPARTMENT_ID);
@@ -187,12 +193,27 @@ export function RfaFormPage() {
   }
 
   /** Keep only PDFs of 10 MB or less, and say at once why any other file was left out. */
+  async function removeSaved(attachment: Attachment) {
+    setConfirmRemove(null);
+    setRemoving(attachment.ATTACHMENT_ID);
+    setError('');
+    try {
+      await api('attachment.remove', { attachmentId: attachment.ATTACHMENT_ID, rfaId: existing?.RFA_ID ?? '' });
+      setSaved((list) => list.filter((item) => item.ATTACHMENT_ID !== attachment.ATTACHMENT_ID));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The file could not be removed.');
+    } finally { setRemoving(''); }
+  }
+
+  function unpick(file: File) { setFiles((list) => list.filter((item) => item !== file)); }
+
   function pickFiles(list: FileList | null) {
     const picked = Array.from(list ?? []);
     const ok = picked.filter((file) => (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) && file.size > 0 && file.size <= MAX_FILE_BYTES);
     const notPdf = picked.filter((file) => !(file.type === 'application/pdf' || /\.pdf$/i.test(file.name)));
     const tooBig = picked.filter((file) => !notPdf.includes(file) && (file.size > MAX_FILE_BYTES || file.size === 0));
-    setFiles(ok);
+    // Add to what was already chosen (choosing again no longer drops earlier picks).
+    setFiles((list) => [...list, ...ok.filter((file) => !list.some((item) => item.name === file.name && item.size === file.size))]);
     setFileNote([
       notPdf.length ? `Only PDF files can be attached, so ${notPdf.map((file) => file.name).join(', ')} ${notPdf.length === 1 ? 'was' : 'were'} left out. Save pictures or Word files as PDF first.` : '',
       tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} ${tooBig.length === 1 ? 'is' : 'are'} empty or over 10 MB.` : ''
@@ -349,13 +370,38 @@ export function RfaFormPage() {
           <Paperclip />
           <b>Choose supporting files</b>
           <span>PDF only - up to 10 MB each</span>
-          <input type="file" multiple accept=".pdf,application/pdf" onChange={(e) => pickFiles(e.target.files)} />
+          <input type="file" multiple accept=".pdf,application/pdf" onChange={(e) => { pickFiles(e.target.files); e.target.value = ''; }} />
         </label>
         {fileNote && <p className="field-note warn" role="alert">{fileNote}</p>}
-        {files.length > 0 && <ul className="file-list">{files.map((file) => <li key={`${file.name}-${file.size}`}>
-          <FileText size={16} />
-          <span>{file.name}<small>{(file.size / 1024 / 1024).toFixed(2)} MB</small></span>
-        </li>)}</ul>}
+        {saved.length > 0 && <>
+          <p className="file-list-label">Already attached</p>
+          <ul className="file-list">{saved.map((attachment) => <li key={attachment.ATTACHMENT_ID}>
+            <FileText size={16} />
+            <span>{attachment.FILE_NAME}{attachment.SIZE_BYTES ? <small>{(Number(attachment.SIZE_BYTES) / 1024 / 1024).toFixed(2)} MB</small> : null}</span>
+            {viewKind(attachment) !== 'other' && <button type="button" className="file-action" onClick={() => setViewing(attachment)} aria-label={`View ${attachment.FILE_NAME}`}><Eye size={15} /> View</button>}
+            <button type="button" className="file-action danger" disabled={Boolean(removing)} onClick={() => setConfirmRemove(attachment)} aria-label={`Remove ${attachment.FILE_NAME}`}>
+              {removing === attachment.ATTACHMENT_ID ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />} Remove
+            </button>
+          </li>)}</ul>
+        </>}
+        {files.length > 0 && <>
+          {saved.length > 0 && <p className="file-list-label">New - added when you save</p>}
+          <ul className="file-list">{files.map((file) => <li key={`${file.name}-${file.size}`}>
+            <FileText size={16} />
+            <span>{file.name}<small>{(file.size / 1024 / 1024).toFixed(2)} MB</small></span>
+            <button type="button" className="file-action danger" disabled={saving} onClick={() => unpick(file)} aria-label={`Remove ${file.name}`}><X size={15} /> Remove</button>
+          </li>)}</ul>
+        </>}
+        {confirmRemove && <Dialog title="Remove this attachment?" onClose={() => setConfirmRemove(null)}>
+          <div className="dialog-body"><div>
+            <p><b>{confirmRemove.FILE_NAME}</b> will be taken off this RFA. The file goes to the school Drive's trash, and the removal is recorded in the RFA's history.</p>
+            <div className="dialog-actions">
+              <button type="button" className="button ghost" onClick={() => setConfirmRemove(null)}>Keep it</button>
+              <button type="button" className="button danger" onClick={() => void removeSaved(confirmRemove)}><Trash2 size={15} /> Remove</button>
+            </div>
+          </div></div>
+        </Dialog>}
+        {viewing && <AttachmentViewer attachment={viewing} onClose={() => setViewing(null)} />}
       </section>
 
       {!usesLegacyWorkflow && <section className="form-card approval-assignment-card">

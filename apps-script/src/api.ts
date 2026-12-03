@@ -11,7 +11,7 @@ import { resetWorkflowCache } from './workflow';
 import { archiveYears, resetArchiveCache } from './archive';
 import { deleteRfa, resetAllRfasFromApp } from './resetRfas';
 import { maintenanceStatus } from './maintenance';
-import { allRfasScope, createRfa, dashboardRfas, decideRfa, detailRfa, downloadAttachment, eligibleApprovers, fixedRoutePreview, listDepartments, listAllRfas, listActedByMe, listForApproval, listRfas, reassignApprovals, saveActualExpense, saveRfaInOneGo, submitRfa, transitionCloseout, updateRfa, uploadAttachment } from './workflow';
+import { allRfasScope, createRfa, dashboardRfas, decideRfa, detailRfa, downloadAttachment, eligibleApprovers, fixedRoutePreview, listDepartments, listAllRfas, listActedByMe, listForApproval, listRfas, reassignApprovals, saveActualExpense, saveRfaInOneGo, submitRfa, transitionCloseout, removeAttachment, updateRfa, uploadAttachment } from './workflow';
 
 export interface ApiRequest { action: string; idToken?: string; payload?: Record<string, unknown>; performance?: boolean }
 
@@ -56,6 +56,7 @@ function dispatchRequest(request: ApiRequest): unknown {
     case 'rfa.cancel': return withLock(() => transitionCloseout(user, String(payload.rfaId ?? ''), 'CANCELLED'));
     case 'rfa.actualExpense': return withLock(() => saveActualExpense(user, String(payload.rfaId ?? ''), payload));
     case 'attachment.upload': return withLock(() => uploadAttachment(user, payload));
+    case 'attachment.remove': return withLock(() => removeAttachment(user, payload));
     case 'attachment.download': return downloadAttachment(user, String(payload.attachmentId ?? ''));
     case 'admin.data': return adminData(user);
     case 'admin.user.save': return withLock(() => saveUser(user, payload));

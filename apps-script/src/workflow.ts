@@ -5,7 +5,7 @@ import { formatRfaNumber, isJhsOrShsDepartment, looksLikePdf, nextAssignedSectio
 import { archivedRows, findArchivedAttachment, findArchivedRfa, schoolYearLabel } from './archive';
 import { notify } from './notifications';
 import { activeRoles, emailOrderFor, hasAllRfasRole, isReplacedOfficial, resolveRole, type ApprovalRole, type RoleStage } from './roles';
-import { all, clearPendingRfaAssignments, findBy, getAssignmentsBySection, getSetting, insert, newId, nowIso, saveRfaSectionAssignments, setSetting, updateBy } from './store';
+import { all, clearPendingRfaAssignments, deleteBy, findBy, getAssignmentsBySection, getSetting, insert, newId, nowIso, saveRfaSectionAssignments, setSetting, updateBy } from './store';
 import type { ApprovalSection, DepartmentHeadRecord, DepartmentRecord, EligibleApprover, MatrixRecord, RfaRecord, RfaSectionAssignments, SessionUser, SheetRecord, UserRecord } from './types';
 
 function businessError(message: string, code = 'INVALID_OPERATION'): never {
@@ -1275,6 +1275,23 @@ export function uploadAttachment(user: SessionUser, payload: Record<string, unkn
   const rfa = getRfa(String(payload.rfaId ?? ''));
   assertOwnerEditable(user, rfa);
   return storeUpload(user, rfa, checkUpload(payload));
+}
+
+/**
+ * Take a wrong file off an RFA while the requester can still edit it (Draft or Returned).
+ * The file goes to the Drive trash, so it can still be recovered, and the removal is audited.
+ * Once an RFA is submitted its files stay, so approvers always see what they decided on.
+ */
+export function removeAttachment(user: SessionUser, payload: Record<string, unknown>): { removed: string } {
+  const attachmentId = String(payload.attachmentId ?? '');
+  const attachment = findBy<SheetRecord>('RFA_ATTACHMENTS', 'ATTACHMENT_ID', attachmentId);
+  if (!attachment) businessError('Attachment was not found.', 'NOT_FOUND');
+  const rfa = getRfa(String(attachment.RFA_ID));
+  assertOwnerEditable(user, rfa);
+  deleteBy('RFA_ATTACHMENTS', 'ATTACHMENT_ID', attachmentId);
+  try { DriveApp.getFileById(String(attachment.DRIVE_FILE_ID)).setTrashed(true); } catch { /* already gone; the row is what eRFA shows */ }
+  audit('ATTACHMENT_REMOVED', user, rfa.RFA_ID, rfa.STATUS, rfa.STATUS, String(attachment.FILE_NAME), { attachmentId });
+  return { removed: attachmentId };
 }
 
 /**
