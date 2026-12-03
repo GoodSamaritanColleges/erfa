@@ -1,11 +1,11 @@
-import { ArrowLeft, Check, Eye, FileText, LoaderCircle, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Eye, FileText, LoaderCircle, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fileToBase64, remember } from '../api';
 import { useAuth } from '../auth';
 import { Dialog, ErrorNotice, Spinner } from '../components';
 import { AttachmentViewer, viewKind } from './AttachmentViewer';
-import { currentSchoolYear, dateInputValue, displayName, isFiscalYear, money, schoolYearLabel } from '../format';
+import { currentSchoolYear, date, dateInputValue, displayName, earliestTargetDate, isFiscalYear, money, schoolYearLabel } from '../format';
 import type { ApprovalAssignments, ApprovalSection, Attachment, Department, EligibleApprover, EmployeeDirectory, Rfa, RfaDetail } from '../types';
 
 const MAX_FILE_BYTES = 10 * 1000 * 1000;
@@ -62,6 +62,7 @@ export function RfaFormPage() {
   const { user } = useAuth();
   const [form, setForm] = useState<FormState>(blank);
   const [existing, setExisting] = useState<Rfa | null>(null);
+  const [rejectedTargetDate, setRejectedTargetDate] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [saved, setSaved] = useState<Attachment[]>([]);
   const [confirmRemove, setConfirmRemove] = useState<Attachment | null>(null);
@@ -130,6 +131,11 @@ export function RfaFormPage() {
     setError('');
     try {
       const isV2Edit = existing?.CURRENT_MATRIX_ID === fixedV2Marker;
+      if (submit) {
+        const earliest = earliestTargetDate();
+        if (!form.targetDate) throw new Error('Target Date is required.');
+        if (form.targetDate < earliest) throw new Error(`Target Date must be at least 2 weeks from today: ${date(earliest)} or later. Please file RFAs ahead of time.`);
+      }
       if (!usesLegacyWorkflow && !isV2Edit) {
         if (!form.expenseClassification) throw new Error('Expense Classification is required: tick OPEX or CAPEX.');
         if (!['OPEX', 'CAPEX'].includes(form.expenseClassification)) throw new Error('Expense Classification must be OPEX or CAPEX.');
@@ -321,7 +327,18 @@ export function RfaFormPage() {
           </label>}
           <label className="field">
             <span>Target Date <b>*</b></span>
-            <input required type="date" value={form.targetDate} onChange={(e) => set('targetDate', e.target.value)} />
+            <input required type="date" min={earliestTargetDate()} value={form.targetDate}
+              onChange={(e) => {
+                // A full date earlier than allowed (picked or pasted) is not accepted. Partly typed
+                // years are left alone until the field is left, so typing still works.
+                const value = e.target.value;
+                if (value && Number(value.slice(0, 4)) >= new Date().getFullYear() && value < earliestTargetDate()) { setRejectedTargetDate(value); set('targetDate', ''); return; }
+                setRejectedTargetDate(''); set('targetDate', value);
+              }}
+              onBlur={(e) => { const value = e.target.value; if (value && value < earliestTargetDate()) { setRejectedTargetDate(value); set('targetDate', ''); } }} />
+            {rejectedTargetDate || (form.targetDate && form.targetDate < earliestTargetDate())
+              ? <div className="target-date-rule too-soon" role="alert"><AlertTriangle size={16} aria-hidden /><span><b>{rejectedTargetDate ? `${date(rejectedTargetDate)} is too soon and was not accepted.` : 'Too soon.'}</b> Choose {date(earliestTargetDate())} or later. RFAs must be filed at least 2 weeks before the Target Date.</span></div>
+              : <div className="target-date-rule"><AlertTriangle size={16} aria-hidden /><span><b>File at least 2 weeks ahead.</b> Target Date must be {date(earliestTargetDate())} or later.</span></div>}
           </label>
         </div>
       </section>

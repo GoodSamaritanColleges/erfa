@@ -123,7 +123,24 @@ export function selectNextApprover(
   return { skipped };
 }
 
-export function validateRfaInput(payload: Record<string, unknown>, forSubmission: boolean): Record<string, string | number> {
+/** A Target Date must be at least this many days after the day the RFA is submitted. */
+export const TARGET_DATE_LEAD_DAYS = 14;
+
+/** The earliest Target Date allowed for an RFA submitted on todayIso (yyyy-MM-dd). */
+export function earliestTargetDate(todayIso: string, leadDays = TARGET_DATE_LEAD_DAYS): string {
+  const day = new Date(`${todayIso}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + leadDays);
+  return day.toISOString().slice(0, 10);
+}
+
+function longDate(iso: string): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return `${months[month - 1]} ${day}, ${year}`;
+}
+
+/** todayIso (Manila date) turns on the 2-week Target Date rule; drafts are saved without it. */
+export function validateRfaInput(payload: Record<string, unknown>, forSubmission: boolean, todayIso = ''): Record<string, string | number> {
   const clean = {
     requestTitle: String(payload.requestTitle ?? '').trim(),
     purpose: String(payload.purpose ?? '').trim(),
@@ -136,6 +153,10 @@ export function validateRfaInput(payload: Record<string, unknown>, forSubmission
     if (clean.purpose.length < 10) throw new Error('Purpose and Justification must contain at least 10 characters.');
     if (!Number.isFinite(clean.budgetAllocation) || clean.budgetAllocation < 0) throw new Error('Budget Allocation must be a valid non-negative amount.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean.targetDate)) throw new Error('Target Date is required.');
+    if (todayIso) {
+      const earliest = earliestTargetDate(todayIso);
+      if (clean.targetDate < earliest) throw new Error(`Target Date must be at least 2 weeks from today: ${longDate(earliest)} or later. Please file RFAs ahead of time.`);
+    }
   }
   return clean;
 }

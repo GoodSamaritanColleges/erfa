@@ -119,7 +119,7 @@ function seedOfficial(opts: {
 function input(overrides: Record<string, unknown> = {}) {
   return {
     requestTitle: 'Laboratory equipment', purpose: 'Improve the computer laboratory', budgetAllocation: 20000,
-    targetDate: '2026-10-09', justification: 'Equipment is needed for students',
+    targetDate: '2099-10-09', justification: 'Equipment is needed for students',
     fiscalYear: '2026', requestedAmount: '20000', expenseClassification: 'OPEX',
     purchaseRequest: false, involvedDepartmentIds: [], recommendingAlternateUserId: '', includePrincipal: false, includeProcurement: false,
     ...overrides

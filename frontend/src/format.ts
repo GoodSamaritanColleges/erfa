@@ -57,5 +57,14 @@ export function schoolYearOptions(): Array<{ value: string; label: string }> {
 }
 
 export const money = (value: number | string): string => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value || 0));
+/** Earliest Target Date for an RFA submitted today (Manila time): 2 weeks ahead, as yyyy-MM-dd. */
+export const TARGET_DATE_LEAD_DAYS = 14;
+export function earliestTargetDate(now = new Date()): string {
+  const manilaToday = new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const day = new Date(`${manilaToday}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + TARGET_DATE_LEAD_DAYS);
+  return day.toISOString().slice(0, 10);
+}
+
 export const date = (value: string): string => value ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium' }).format(new Date(value.length === 10 ? `${value}T00:00:00` : value)) : '—';
 export const dateTime = (value: string): string => value ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';

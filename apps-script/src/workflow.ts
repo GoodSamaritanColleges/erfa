@@ -1,5 +1,6 @@
 import { ALLOWED_ATTACHMENT_TYPES, APPROVAL_SECTIONS, ASSIGNMENT_WORKFLOW_MARKER, FIXED_WORKFLOW_MARKER, LEGACY_APPROVAL_SECTIONS, OFFICIAL_WORKFLOW_MARKER, STEP_STATUS, V2_APPROVAL_SECTIONS } from './constants';
 import { audit } from './audit';
+import { manilaToday } from './backup';
 import { commitApprovedFinancialRfa, financialDetail, financialRfaFields, recordActualExpense } from './budget';
 import { formatRfaNumber, isJhsOrShsDepartment, looksLikePdf, nextAssignedSection, nextAssignedStageAfterAction, normalizeEmail, orderedMatrix, parsePresidentThresholdCents, selectNextApprover, toBoolean, validateExpenseClassification, validateRfaInput } from './core';
 import { archivedRows, findArchivedAttachment, findArchivedRfa, schoolYearLabel } from './archive';
@@ -917,7 +918,7 @@ export function submitRfa(user: SessionUser, rfaId: string, resubmit = false): R
   assertOwnerEditable(user, rfa);
   if (resubmit && rfa.STATUS !== 'RETURNED') businessError('Only a returned RFA can be resubmitted.');
   if (!resubmit && rfa.STATUS !== 'DRAFT') businessError('Only a draft RFA can be submitted.');
-  validateRfaInput({ requestTitle: rfa.REQUEST_TITLE, purpose: rfa.PURPOSE, budgetAllocation: rfa.BUDGET_ALLOCATION, targetDate: rfa.TARGET_DATE, justification: rfa.JUSTIFICATION }, true);
+  validateRfaInput({ requestTitle: rfa.REQUEST_TITLE, purpose: rfa.PURPOSE, budgetAllocation: rfa.BUDGET_ALLOCATION, targetDate: rfa.TARGET_DATE, justification: rfa.JUSTIFICATION }, true, manilaToday());
   if (toBoolean(rfa.IS_BUDGET_REQUEST)) financialRfaFields(user, { isBudgetRequest: true, fiscalYear: rfa.FISCAL_YEAR, expenseCategoryId: rfa.EXPENSE_CATEGORY_ID, requestedAmount: Number(rfa.REQUESTED_AMOUNT) / 100, expenseClassification: rfa.EXPENSE_CLASSIFICATION }, true);
   // Official workflow requires OPEX/CAPEX + strict official assignments at submit time.
   if (isOfficialWorkflow(rfa)) {

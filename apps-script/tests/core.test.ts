@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalIsoDate, formatRfaNumber, looksLikePdf, isAssignedSectionComplete, nextAssignedSection, nextAssignedStageAfterAction, selectNextApprover, validateExpenseClassification, validateRfaInput } from '../src/core';
+import { canonicalIsoDate, earliestTargetDate, formatRfaNumber, looksLikePdf, isAssignedSectionComplete, nextAssignedSection, nextAssignedStageAfterAction, selectNextApprover, validateExpenseClassification, validateRfaInput } from '../src/core';
 import { LEGACY_APPROVAL_SECTIONS } from '../src/constants';
 import type { MatrixRecord, UserRecord } from '../src/types';
 
@@ -87,6 +87,17 @@ describe('eRFA workflow core', () => {
     expect(nextAssignedStageAfterAction(assigned, { RECOMMENDING_APPROVAL: 2, REVIEWED_AND_NOTED: 1, APPROVED_BY: 0 }, 1)).toBe('REVIEWED_AND_NOTED');
     expect(nextAssignedStageAfterAction(assigned, { RECOMMENDING_APPROVAL: 2, REVIEWED_AND_NOTED: 2, APPROVED_BY: 0 }, 1)).toBe('APPROVED_BY');
     expect(nextAssignedStageAfterAction(assigned, { RECOMMENDING_APPROVAL: 2, REVIEWED_AND_NOTED: 2, APPROVED_BY: 2 }, 2)).toBeUndefined();
+  });
+
+  it('requires a Target Date at least 2 weeks after the day of submission', () => {
+    const base = { requestTitle: 'Lab equipment', purpose: 'Replace broken equipment', budgetAllocation: 1000, justification: 'Required for safe classes' };
+    expect(earliestTargetDate('2026-12-03')).toBe('2026-12-17');
+    expect(earliestTargetDate('2026-12-25')).toBe('2027-01-08');
+    expect(() => validateRfaInput({ ...base, targetDate: '2026-12-17' }, true, '2026-12-03')).not.toThrow();
+    expect(() => validateRfaInput({ ...base, targetDate: '2026-12-16' }, true, '2026-12-03')).toThrow('Target Date must be at least 2 weeks from today: December 17, 2026 or later.');
+    expect(() => validateRfaInput({ ...base, targetDate: '' }, true, '2026-12-03')).toThrow('Target Date is required.');
+    // Drafts can be saved with any date; the rule applies when submitting.
+    expect(() => validateRfaInput({ ...base, targetDate: '2026-12-04' }, false, '2026-12-03')).not.toThrow();
   });
 
   it('accepts only real PDF content for new attachments', () => {

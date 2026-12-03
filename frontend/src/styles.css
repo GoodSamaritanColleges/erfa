@@ -1067,3 +1067,8 @@ td .my-decision + small { display: block; color: var(--muted); font-size: var(--
 .file-action.danger:hover { background: var(--red-soft); }
 .file-action:disabled { opacity: .55; cursor: default; }
 .file-action svg { color: inherit !important; }
+/* Target Date 2-week rule notice */
+.target-date-rule { display: flex; gap: .55rem; align-items: flex-start; margin-top: .5rem; padding: .65rem .8rem; border: 1px solid #f2d98a; border-left: 4px solid #e0a800; border-radius: 8px; background: #fff8e1; color: #5c4400; font-size: var(--text-sm); line-height: 1.45; }
+.target-date-rule svg { flex: none; margin-top: 2px; color: #a17600; }
+.target-date-rule.too-soon { border-color: #f1b8b4; border-left-color: var(--red); background: var(--red-soft); color: #8a1c21; }
+.target-date-rule.too-soon svg { color: var(--red); }
