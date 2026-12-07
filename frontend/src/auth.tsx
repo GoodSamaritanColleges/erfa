@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, ApiError, getToken, onSessionProblem, peekSession, setToken, tokenExpiresAt } from './api';
+import { api, ApiError, getToken, onSessionProblem, peekSession, prefetch, setToken, tokenExpiresAt } from './api';
 import type { SessionUser } from './types';
 
 interface AuthContextValue {
@@ -28,7 +28,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false);
 
   const loadSession = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
+    if (!quiet) {
+      setLoading(true);
+      // Opening on the dashboard: load it at the same time as the sign-in check instead of after
+      // it, so the first page appears one round trip sooner. The page picks up this same request.
+      const route = window.location.hash.replace(/^#/, '');
+      if (route === '' || route === '/' || route === '/login') prefetch('dashboard.home'); // sign-in always lands on the dashboard
+    }
     setError('');
     try { setUser((await api<{ user: SessionUser }>('session')).user); setSessionExpired(false); }
     catch (caught) {

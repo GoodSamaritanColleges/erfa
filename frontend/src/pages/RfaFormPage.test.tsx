@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { RfaFormPage } from './RfaFormPage';
 
-vi.mock('../api', () => ({ api: vi.fn(), fileToBase64: vi.fn() }));
+vi.mock('../api', () => ({ api: vi.fn(), fileToBase64: vi.fn(), peek: vi.fn(() => undefined), remember: vi.fn() }));
 vi.mock('../auth', () => ({
   useAuth: () => ({ user: { FULL_NAME: 'Requester', DEPARTMENT_NAME: 'IT', POSITION: 'Staff' } })
 }));

@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowLeft, Check, Eye, FileText, LoaderCircle, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, fileToBase64, remember } from '../api';
+import { api, fileToBase64, peek, remember } from '../api';
 import { useAuth } from '../auth';
 import { Dialog, ErrorNotice, Spinner } from '../components';
 import { AttachmentViewer, viewKind } from './AttachmentViewer';
@@ -77,9 +77,10 @@ export function RfaFormPage() {
   const [progress, setProgress] = useState('');
   const [fileNote, setFileNote] = useState('');
   const [loading, setLoading] = useState(Boolean(id));
-  const [departments, setDepartments] = useState<Department[]>([]);
+  // Shown at once from the last visit (or the warm-up), then refreshed below.
+  const [departments, setDepartments] = useState<Department[]>(() => peek<Department[]>('rfa.departments') ?? []);
   const [deptSearch, setDeptSearch] = useState('');
-  const [fixedRoute, setFixedRoute] = useState<FixedRoutePreview | null>(null);
+  const [fixedRoute, setFixedRoute] = useState<FixedRoutePreview | null>(() => peek<FixedRoutePreview>('rfa.fixedRoute') ?? null);
 
   useEffect(() => {
     if (!id) return;
@@ -119,8 +120,8 @@ export function RfaFormPage() {
       return () => { cancelled = true; };
     }
     let cancelled = false;
-    void api<Department[]>('rfa.departments').then((available) => { if (!cancelled) setDepartments(Array.isArray(available) ? available : []); }).catch(() => { if (!cancelled) setDepartments([]); });
-    void api<FixedRoutePreview>('rfa.fixedRoute').then((preview) => { if (!cancelled) setFixedRoute(preview); }).catch(() => { if (!cancelled) setFixedRoute(null); });
+    void api<Department[]>('rfa.departments').then((available) => { if (!cancelled) setDepartments(Array.isArray(available) ? available : []); }).catch(() => { if (!cancelled) setDepartments((shown) => shown); });
+    void api<FixedRoutePreview>('rfa.fixedRoute').then((preview) => { if (!cancelled) setFixedRoute(preview); }).catch(() => { if (!cancelled) setFixedRoute((shown) => shown); });
     return () => { cancelled = true; };
   }, [usesLegacyWorkflow]);
 

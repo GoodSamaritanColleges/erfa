@@ -137,6 +137,8 @@ function useWarmUp(user: { CAN_APPROVE_RFA?: boolean; CAN_CREATE_RFA?: boolean }
     const timer = window.setTimeout(() => {
       if (canApprove) prefetch('rfa.forApproval', {});
       if (canCreate) prefetch('rfa.list', MY_RFAS_FILTERS);
+      // Create RFA then opens with its departments and approval route already there.
+      if (canCreate) { prefetch('rfa.departments', {}); prefetch('rfa.fixedRoute', {}); }
     }, 1200);
     let hoverTimer = 0;
     const rfaLink = (target: EventTarget | null): { rfaId: string; schoolYear: number } | null => {
