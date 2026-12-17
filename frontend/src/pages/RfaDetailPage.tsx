@@ -139,6 +139,7 @@ export function RfaDetailPage() {
       </header>
       <ErrorNotice message={error} />
       <SuccessNotice message={success} />
+      {rfa.STATUS.startsWith('PENDING_') && rfa.RESUME_MATRIX_ID && ['RFA_FIXED_V3', 'RFA_FIXED_V2', 'RFA_ASSIGNMENTS_V1'].includes(rfa.CURRENT_MATRIX_ID) && <div className="notice" role="status">The corrected request is awaiting review by {displayName(approvals.find((row) => !row.ACTION && row.STEP === rfa.CURRENT_STEP && row.APPROVER_USER_ID === rfa.RESUME_MATRIX_ID)?.APPROVER_NAME || 'the returning approver')}. Earlier approvals are preserved; remaining approvals continue after this review.</div>}
       {pending && <div className="notice saving" role="status"><LoaderCircle size={18} className="spin" />{pending}</div>}
       {permissions.canDecide && !working && <div className="action-banner">
         <div className="action-banner-left">

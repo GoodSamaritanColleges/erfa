@@ -98,8 +98,8 @@ describe('read-only request performance', () => {
   it('indexes assigned approvals without scanning approval rows per RFA', () => {
     const actor = { USER_ID: 'approver', EMAIL: 'approver@example.edu', CAN_APPROVE_RFA: true } as SessionUser;
     sheets.set('RFA', [
-      { RFA_ID: 'r1', CURRENT_MATRIX_ID: 'RFA_ASSIGNMENTS_V1', CURRENT_STEP: 'RECOMMENDING_APPROVAL', SUBMITTED_AT: '2026-09-01T00:00:00Z' },
-      { RFA_ID: 'r2', CURRENT_MATRIX_ID: 'RFA_ASSIGNMENTS_V1', CURRENT_STEP: 'RECOMMENDING_APPROVAL', SUBMITTED_AT: '2026-09-01T00:00:00Z' }
+      { RFA_ID: 'r1', STATUS: 'PENDING_RECOMMENDING_APPROVAL', CURRENT_MATRIX_ID: 'RFA_ASSIGNMENTS_V1', CURRENT_STEP: 'RECOMMENDING_APPROVAL', SUBMITTED_AT: '2026-09-01T00:00:00Z' },
+      { RFA_ID: 'r2', STATUS: 'PENDING_RECOMMENDING_APPROVAL', CURRENT_MATRIX_ID: 'RFA_ASSIGNMENTS_V1', CURRENT_STEP: 'RECOMMENDING_APPROVAL', SUBMITTED_AT: '2026-09-01T00:00:00Z' }
     ] as RfaRecord[]);
     sheets.set('RFA_APPROVALS', [
       { RFA_ID: 'r1', STEP: 'RECOMMENDING_APPROVAL', APPROVER_USER_ID: 'approver', ACTION: '' },

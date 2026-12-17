@@ -19,7 +19,11 @@ Historical RFAs that already use the Approval Matrix retain their matrix routing
 
 ## Return and resubmission
 
-Return requires remarks, records the returning stage, clears the active assignment, and emails the requester. The requester may edit institutional request fields, attachments, and (for new RFAs) the saved employee route. Resubmission restarts the new saved route; legacy RFAs resume their preserved matrix route.
+Return requires remarks, records the returning stage and employee, pauses approval actions, and emails the requester. The requester may correct request fields and attachments, then resubmit. Completed approvals remain valid: resubmission goes directly to the employee who returned the RFA, who must review the correction before any remaining peers in that stage. Once that employee approves, remaining approvals continue in the usual stage and Approved By order. A later return follows the same rule for the employee who made that return.
+
+Completed stages keep their saved route. Edits may update current and later stage assignments, but cannot remove the returning employee from the correction review. If that employee is inactive or no longer has approval permission, resubmission reports a configuration error. After resubmission, an administrator can use the existing handover action if a stand-in is required. Historical matrix RFAs continue to resume their preserved matrix entry.
+
+Assignment workflows keep `SUBMITTED_AT` as the approval baseline from the original submission; resubmission times are recorded in the append-only audit history. `RESUME_MATRIX_ID` holds the returning employee's user ID until the correction is approved (and continues to hold a matrix ID for historical matrix routes). Existing returned assignment RFAs recover the employee from their return history. No new sheet columns are required.
 
 ## Disapproval
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { notify } from '../src/notifications';
 import { commitApprovedFinancialRfa, expenseMonitoringReport, financialDetail, financialRfaFields, summarizeBudget } from '../src/budget';
-import { allRfasScope, createRfa, decideRfa, detailRfa, fixedRoutePreview, listActedByMe, listAllRfas, listForApproval, listRfas, removeAttachment, saveRfaInOneGo, submitRfa, transitionCloseout } from '../src/workflow';
+import { allRfasScope, createRfa, decideRfa, detailRfa, fixedRoutePreview, listActedByMe, listAllRfas, listForApproval, listRfas, reassignApprovals, removeAttachment, saveRfaInOneGo, submitRfa, transitionCloseout, waitingApprovers, waitingSince } from '../src/workflow';
 import type { BudgetTransactionRecord, DepartmentBudgetRecord, RfaRecord, SessionUser, SheetRecord } from '../src/types';
 
 const sheets = new Map<string, SheetRecord[]>();
@@ -685,6 +686,145 @@ describe('RFA numbering', () => {
     decideRfa(userById('itHead'), draft.RFA_ID, 'RETURNED', 'Please attach the quotation.');
     submitRfa(req, draft.RFA_ID, true);
     expect(String((sheets.get('RFA') || []).find((row) => row.RFA_ID === draft.RFA_ID)?.RFA_NUMBER)).toBe(numbered);
+  });
+});
+
+describe('returned RFA continuation', () => {
+  it('preserves correction priority during an administrator handover and resets reminder timing', () => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ involvedDepartmentIds: ['hr'] }));
+    submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('itHead'));
+    decideRfa(userById('hrHead'), draft.RFA_ID, 'RETURNED', 'Please correct the purpose.');
+    const oldWaitingSince = waitingSince(rfaRow(draft.RFA_ID));
+    submitRfa(req, draft.RFA_ID, true);
+    expect(waitingSince(rfaRow(draft.RFA_ID)) > oldWaitingSince).toBe(true);
+    expect(waitingApprovers(rfaRow(draft.RFA_ID)).map((row) => row.APPROVER_USER_ID)).toEqual(['hrHead']);
+    reassignApprovals(admin, { rfaId: draft.RFA_ID, fromUserId: 'hrHead', toUserId: 'stranger', reason: 'On leave' });
+    expect(waitingApprovers(rfaRow(draft.RFA_ID)).map((row) => row.APPROVER_USER_ID)).toEqual(['stranger']);
+    expect(listForApproval(userById('ofelia'))).toEqual([]);
+    acted(draft.RFA_ID, userById('stranger'));
+    expect(listForApproval(userById('ofelia'))).toHaveLength(1);
+  });
+
+  it('leaves the request returned if the returning employee is inactive', () => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input());
+    submitRfa(req, draft.RFA_ID);
+    decideRfa(userById('itHead'), draft.RFA_ID, 'RETURNED', 'Please correct the purpose.');
+    (sheets.get('USERS') || []).find((row) => row.USER_ID === 'itHead')!.ACTIVE = false;
+    expect(() => submitRfa(req, draft.RFA_ID, true)).toThrow('returning approver is unavailable');
+    expect(status(draft.RFA_ID)).toBe('RETURNED');
+  });
+
+  it.each(['RFA_ASSIGNMENTS_V1', 'RFA_FIXED_V2'])('resumes historical assignment route %s at its returning reviewer', (marker) => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input());
+    rfaRow(draft.RFA_ID).CURRENT_MATRIX_ID = marker;
+    sheets.set('APPROVAL_MATRIX', [matrixRow('it', 'REVIEWED_BY', 'ofelia'), matrixRow('it', 'NOTED_BY', 'hrHead'), matrixRow('it', 'APPROVED_BY', 'ana')]);
+    sheets.set('RFA_APPROVALS', [
+      { RFA_ID: draft.RFA_ID, STEP: 'REVIEWED_BY', APPROVER_USER_ID: 'ofelia', APPROVER_NAME: 'Ofelia Hocson', APPROVER_EMAIL: 'ofelia@example.edu', ACTION: '' },
+      { RFA_ID: draft.RFA_ID, STEP: 'NOTED_BY', APPROVER_USER_ID: 'hrHead', APPROVER_NAME: 'HR Head', APPROVER_EMAIL: 'hrHead@example.edu', ACTION: '' },
+      { RFA_ID: draft.RFA_ID, STEP: 'APPROVED_BY', APPROVER_USER_ID: 'ana', APPROVER_NAME: 'Ana Liza Tago', APPROVER_EMAIL: 'ana@example.edu', ACTION: '' }
+    ]);
+    submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('ofelia'));
+    decideRfa(userById('hrHead'), draft.RFA_ID, 'RETURNED', 'Correct the purpose.');
+    submitRfa(req, draft.RFA_ID, true);
+    expect(step(draft.RFA_ID)).toBe('NOTED_BY');
+    expect(listForApproval(userById('ofelia'))).toEqual([]);
+    acted(draft.RFA_ID, userById('hrHead'));
+    acted(draft.RFA_ID, userById('ana'));
+    expect(status(draft.RFA_ID)).toBe('APPROVED');
+  });
+
+  it('preserves earlier approvals through editing and repeated returns, then continues to final approval', () => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input());
+    const submitted = submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('itHead'));
+    decideRfa(userById('ofelia'), draft.RFA_ID, 'RETURNED', 'Please correct the purpose.');
+    // Existing returned requests did not store a resume user ID.
+    rfaRow(draft.RFA_ID).RESUME_MATRIX_ID = '';
+    expect(listForApproval(userById('ofelia'))).toEqual([]);
+    expect((detailRfa(userById('ofelia'), draft.RFA_ID).permissions as { canDecide: boolean }).canDecide).toBe(false);
+    expect(() => acted(draft.RFA_ID, userById('ofelia'))).toThrow('not awaiting');
+    vi.mocked(notify).mockClear();
+    saveRfaInOneGo(req, { ...input({ purpose: 'Corrected purpose' }), rfaId: draft.RFA_ID, files: [], submit: true });
+    expect(step(draft.RFA_ID)).toBe('REVIEWED_AND_NOTED');
+    expect(rfaRow(draft.RFA_ID).SUBMITTED_AT).toBe(submitted.SUBMITTED_AT);
+    expect(listForApproval(userById('itHead'))).toEqual([]);
+    expect(listForApproval(userById('ofelia')).map((row) => row.RFA_ID)).toEqual([draft.RFA_ID]);
+    expect(vi.mocked(notify).mock.calls.filter(([kind]) => kind === 'APPROVAL_REQUIRED').map(([, recipient]) => recipient.EMAIL)).toEqual(['ofelia@example.edu']);
+    decideRfa(userById('ofelia'), draft.RFA_ID, 'RETURNED', 'One more correction.');
+    submitRfa(req, draft.RFA_ID, true);
+    acted(draft.RFA_ID, userById('ofelia'));
+    expect(step(draft.RFA_ID)).toBe('APPROVED_BY');
+    acted(draft.RFA_ID, userById('ana'));
+    acted(draft.RFA_ID, userById('raquel'));
+    expect(status(draft.RFA_ID)).toBe('APPROVED');
+    expect((sheets.get('RFA_APPROVALS') || []).filter((row) => row.RFA_ID === draft.RFA_ID && row.APPROVER_USER_ID === 'itHead' && row.ACTION === 'APPROVED')).toHaveLength(1);
+  });
+
+  it('requires the returning person first within a shared stage and retains peers who already approved', () => {
+    seedOfficial({ requestingDeptId: 'it', heads: { it: ['itHead'] } });
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ involvedDepartmentIds: ['hr'] }));
+    submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('itHead'));
+    acted(draft.RFA_ID, userById('ofelia'));
+    decideRfa(userById('hrHead'), draft.RFA_ID, 'RETURNED', 'Correct the quotation.');
+    submitRfa(req, draft.RFA_ID, true);
+    expect(listForApproval(userById('ofelia'))).toEqual([]);
+    acted(draft.RFA_ID, userById('hrHead'));
+    expect(step(draft.RFA_ID)).toBe('APPROVED_BY');
+  });
+
+  it('blocks pending peers until the returning person approves and then emails them', () => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ involvedDepartmentIds: ['hr'] }));
+    submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('itHead'));
+    decideRfa(userById('hrHead'), draft.RFA_ID, 'RETURNED', 'Correct the quotation.');
+    submitRfa(req, draft.RFA_ID, true);
+    expect(listForApproval(userById('ofelia'))).toEqual([]);
+    expect((detailRfa(userById('ofelia'), draft.RFA_ID).permissions as { canDecide: boolean }).canDecide).toBe(false);
+    expect(() => acted(draft.RFA_ID, userById('ofelia'))).toThrow('not yet your turn');
+    vi.mocked(notify).mockClear();
+    acted(draft.RFA_ID, userById('hrHead'));
+    expect(step(draft.RFA_ID)).toBe('REVIEWED_AND_NOTED');
+    expect(listForApproval(userById('ofelia'))).toHaveLength(1);
+    expect(vi.mocked(notify).mock.calls.filter(([kind]) => kind === 'APPROVAL_REQUIRED').map(([, recipient]) => recipient.EMAIL)).toEqual(['ofelia@example.edu']);
+    acted(draft.RFA_ID, userById('ofelia'));
+    expect(step(draft.RFA_ID)).toBe('APPROVED_BY');
+  });
+
+  it('resumes at a later Approved By official without requiring the AVP again', () => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ requestedAmount: '60000' }));
+    submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('itHead'));
+    acted(draft.RFA_ID, userById('ofelia'));
+    acted(draft.RFA_ID, userById('ana'));
+    decideRfa(userById('raquel'), draft.RFA_ID, 'RETURNED', 'Clarify the budget.');
+    submitRfa(req, draft.RFA_ID, true);
+    expect(listForApproval(userById('ana'))).toEqual([]);
+    expect(listForApproval(userById('president'))).toEqual([]);
+    acted(draft.RFA_ID, userById('raquel'));
+    expect(listForApproval(userById('president'))).toHaveLength(1);
+    acted(draft.RFA_ID, userById('president'));
+    expect(status(draft.RFA_ID)).toBe('APPROVED');
+  });
+
+  it('keeps the returning optional approver even if the requester removes the option', () => {
+    const req = requesterFor('it');
+    const draft = createRfa(req, input({ involvedDepartmentIds: ['hr'] }));
+    submitRfa(req, draft.RFA_ID);
+    acted(draft.RFA_ID, userById('itHead'));
+    decideRfa(userById('hrHead'), draft.RFA_ID, 'RETURNED', 'Correct the quotation.');
+    saveRfaInOneGo(req, { ...input({ involvedDepartmentIds: [] }), rfaId: draft.RFA_ID, files: [], submit: true });
+    expect(assignmentsFor(draft.RFA_ID, 'REVIEWED_AND_NOTED')).toContain('hrHead');
+    expect(listForApproval(userById('hrHead'))).toHaveLength(1);
   });
 });
 

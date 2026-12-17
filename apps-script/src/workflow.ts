@@ -80,8 +80,9 @@ function approvedByCurrentEmailTier(rfa: RfaRecord): { tier: number; rows: Sheet
   return { tier, rows: pending.filter((row) => approvedByEmailTier(row) === tier) };
 }
 
-/** True while an earlier Approved By official (AVP for Finance role, then the VPs) has not yet approved ahead of this user. */
-function notYetApprovedByTurn(rfa: RfaRecord, userId: string): boolean {
+/** Enforces correction review first, followed by the normal Approved By order. */
+function notYetApprovalTurn(rfa: RfaRecord, userId: string): boolean {
+  if (isAssignmentWorkflow(rfa) && rfa.RESUME_MATRIX_ID) return rfa.RESUME_MATRIX_ID !== userId;
   if (rfa.CURRENT_STEP !== 'APPROVED_BY' || !isAssignmentWorkflow(rfa)) return false;
   const mine = getAssignmentsBySection(rfa.RFA_ID, 'APPROVED_BY').find((row) => String(row.APPROVER_USER_ID) === userId);
   if (!mine) return false;
@@ -254,6 +255,11 @@ function routeLegacy(rfa: RfaRecord, actor: SessionUser, startIndex: number): Rf
 }
 
 function notifyAssignedStage(rfa: RfaRecord, actor: SessionUser, section: ApprovalSection): void {
+  if (rfa.RESUME_MATRIX_ID) {
+    const returning = getAssignmentsBySection(rfa.RFA_ID, section).find((row) => String(row.APPROVER_USER_ID) === rfa.RESUME_MATRIX_ID);
+    if (returning) notify('APPROVAL_REQUIRED', { FULL_NAME: returning.APPROVER_NAME, EMAIL: returning.APPROVER_EMAIL } as UserRecord, rfa, actor, 'The corrected RFA is ready for your review.');
+    return;
+  }
   const approvedEmails = new Set(getApprovedAssignments(rfa, section).map((row) => normalizeEmail(row.APPROVER_EMAIL)));
   const recipients = section === 'APPROVED_BY'
     ? approvedByCurrentEmailTier(rfa).rows
@@ -278,7 +284,7 @@ function completeAssignedWorkflow(rfa: RfaRecord, actor: SessionUser): RfaRecord
   return approved;
 }
 
-function routeAssigned(rfa: RfaRecord, actor: SessionUser, startIndex: number): RfaRecord {
+function routeAssigned(rfa: RfaRecord, actor: SessionUser, startIndex: number, resumeUserId = ''): RfaRecord {
   const sections = sectionsForRfa(rfa);
   const marker = markerFor(rfa);
   const assignments = approvalRows(rfa.RFA_ID).filter((row) => row.ACTION === '');
@@ -289,7 +295,7 @@ function routeAssigned(rfa: RfaRecord, actor: SessionUser, startIndex: number): 
       audit('STAGE_SKIPPED', actor, rfa.RFA_ID, rfa.STATUS, rfa.STATUS, 'No approvers assigned for this section.', { section: sections[index] });
     }
     const assigned = assignments.filter((row) => row.STEP === section);
-    const updates = { STATUS: STEP_STATUS[section], CURRENT_STEP: section, CURRENT_APPROVER_USER_ID: '', CURRENT_APPROVER_EMAIL: '', CURRENT_MATRIX_ID: marker, RESUME_MATRIX_ID: '', UPDATED_AT: nowIso(), VERSION: Number(rfa.VERSION) + 1 };
+    const updates = { STATUS: STEP_STATUS[section], CURRENT_STEP: section, CURRENT_APPROVER_USER_ID: '', CURRENT_APPROVER_EMAIL: '', CURRENT_MATRIX_ID: marker, RESUME_MATRIX_ID: resumeUserId, UPDATED_AT: nowIso(), VERSION: Number(rfa.VERSION) + 1 };
     updateBy('RFA', 'RFA_ID', rfa.RFA_ID, updates);
     const routed = { ...rfa, ...updates } as RfaRecord;
     audit('APPROVAL_REQUESTED', actor, rfa.RFA_ID, rfa.STATUS, routed.STATUS, '', { section, approverCount: assigned.length });
@@ -353,6 +359,20 @@ function validateNotedByChoice(payload: Record<string, unknown>, assignments: Rf
 }
 
 function saveAssignments(rfa: RfaRecord, assignments: RfaSectionAssignments, sections: readonly ApprovalSection[] = APPROVAL_SECTIONS): void {
+  if (rfa.STATUS === 'RETURNED') {
+    // Keep completed stages and the returning employee's place, even when edits
+    // change optional approvers or the directory has changed since submission.
+    const rows = approvalRows(rfa.RFA_ID);
+    const returned = [...rows].reverse().find((row) => row.ACTION === 'RETURNED');
+    const resumeIndex = sections.indexOf(rfa.CURRENT_STEP as ApprovalSection);
+    if (!returned || resumeIndex < 0) businessError('The returning approver could not be determined.', 'CONFIGURATION_REQUIRED');
+    const asEligible = (row: SheetRecord): EligibleApprover => ({ USER_ID: String(row.APPROVER_USER_ID), FULL_NAME: String(row.APPROVER_NAME), EMAIL: String(row.APPROVER_EMAIL), POSITION: '', DEPARTMENT: '' });
+    sections.forEach((section, index) => {
+      if (index < resumeIndex) assignments[section] = rows.filter((row) => row.STEP === section && row.ACTION === '').map(asEligible);
+    });
+    const section = sections[resumeIndex];
+    if (!assignments[section].some((person) => person.USER_ID === String(returned.APPROVER_USER_ID))) assignments[section].push(asEligible(returned));
+  }
   clearPendingRfaAssignments(rfa.RFA_ID);
   sections.forEach((section) => saveRfaSectionAssignments(rfa.RFA_ID, rfa.RFA_NUMBER, section, (assignments as Record<string, EligibleApprover[]>)[section] || []));
   const persisted = approvalRows(rfa.RFA_ID).filter((row) => row.ACTION === '');
@@ -918,6 +938,14 @@ export function submitRfa(user: SessionUser, rfaId: string, resubmit = false): R
   assertOwnerEditable(user, rfa);
   if (resubmit && rfa.STATUS !== 'RETURNED') businessError('Only a returned RFA can be resubmitted.');
   if (!resubmit && rfa.STATUS !== 'DRAFT') businessError('Only a draft RFA can be submitted.');
+  const returned = resubmit && isAssignmentWorkflow(rfa)
+    ? [...approvalRows(rfa.RFA_ID)].reverse().find((row) => row.ACTION === 'RETURNED') : undefined;
+  const resumeIndex = sectionsForRfa(rfa).indexOf(rfa.CURRENT_STEP as ApprovalSection);
+  if (resubmit && isAssignmentWorkflow(rfa)) {
+    if (!returned || resumeIndex < 0) businessError('The returning approver could not be determined.', 'CONFIGURATION_REQUIRED');
+    const returningUser = findBy<UserRecord>('USERS', 'USER_ID', String(returned.APPROVER_USER_ID));
+    if (!returningUser || !toBoolean(returningUser.ACTIVE) || !toBoolean(returningUser.CAN_APPROVE_RFA)) businessError('The returning approver is unavailable. Ask an administrator to restore their approval access before resubmitting.', 'CONFIGURATION_REQUIRED');
+  }
   validateRfaInput({ requestTitle: rfa.REQUEST_TITLE, purpose: rfa.PURPOSE, budgetAllocation: rfa.BUDGET_ALLOCATION, targetDate: rfa.TARGET_DATE, justification: rfa.JUSTIFICATION }, true, manilaToday());
   if (toBoolean(rfa.IS_BUDGET_REQUEST)) financialRfaFields(user, { isBudgetRequest: true, fiscalYear: rfa.FISCAL_YEAR, expenseCategoryId: rfa.EXPENSE_CATEGORY_ID, requestedAmount: Number(rfa.REQUESTED_AMOUNT) / 100, expenseClassification: rfa.EXPENSE_CLASSIFICATION }, true);
   // Official workflow requires OPEX/CAPEX + strict official assignments at submit time.
@@ -925,8 +953,6 @@ export function submitRfa(user: SessionUser, rfaId: string, resubmit = false): R
     validateExpenseClassification(rfa.EXPENSE_CLASSIFICATION);
     const requestedCents = Number(rfa.REQUESTED_AMOUNT || 0);
     if (!Number.isSafeInteger(requestedCents) || requestedCents <= 0) businessError('Requested amount must be greater than zero.');
-    const rejectedAssignments = approvalRows(rfa.RFA_ID).filter((row) => row.ACTION === 'RETURNED' || row.ACTION === 'DISAPPROVED');
-    void rejectedAssignments;
     const selections = officialSelectionsFromRfa(rfa);
     const resolved = resolveOfficialAssignments(rfa.DEPARTMENT_ID, selections, Number(rfa.REQUESTED_AMOUNT), rfa.REQUESTER_EMAIL, user.USER_ID, true);
     assignNumberOnSubmit(rfa);
@@ -940,11 +966,18 @@ export function submitRfa(user: SessionUser, rfaId: string, resubmit = false): R
     assignNumberOnSubmit(rfa);
     saveAssignments(rfa, resolved.assignments, V2_APPROVAL_SECTIONS);
   }
+  if (resubmit && isLegacyAssignmentWorkflow(rfa)) {
+    const assignments = emptyLegacyAssignments();
+    LEGACY_APPROVAL_SECTIONS.forEach((section) => {
+      assignments[section] = getAssignmentsBySection(rfa.RFA_ID, section).map((row) => ({ USER_ID: String(row.APPROVER_USER_ID), FULL_NAME: String(row.APPROVER_NAME), EMAIL: String(row.APPROVER_EMAIL), POSITION: '', DEPARTMENT: '' }));
+    });
+    saveAssignments(rfa, assignments, LEGACY_APPROVAL_SECTIONS);
+  }
   assignNumberOnSubmit(rfa);
 
   const previous = rfa.STATUS;
   const timestamp = nowIso();
-  const updates = { STATUS: 'SUBMITTED', SUBMITTED_AT: timestamp, UPDATED_AT: timestamp, VERSION: Number(rfa.VERSION) + 1 };
+  const updates = { STATUS: 'SUBMITTED', SUBMITTED_AT: resubmit && isAssignmentWorkflow(rfa) ? rfa.SUBMITTED_AT : timestamp, UPDATED_AT: timestamp, VERSION: Number(rfa.VERSION) + 1 };
   updateBy('RFA', 'RFA_ID', rfa.RFA_ID, updates);
   const submitted = { ...rfa, ...updates } as RfaRecord;
 
@@ -955,11 +988,15 @@ export function submitRfa(user: SessionUser, rfaId: string, resubmit = false): R
   if (toBoolean(rfa.IS_BUDGET_REQUEST)) audit('FINANCIAL_RFA_SUBMITTED', user, rfa.RFA_ID, previous, 'SUBMITTED', '', { fiscalYear: rfa.FISCAL_YEAR, requestedAmountCentavos: rfa.REQUESTED_AMOUNT });
   notify(resubmit ? 'RFA_RESUBMITTED' : 'RFA_SUBMITTED', user, submitted, user);
 
-  if (isAssignmentWorkflow(submitted)) return routeAssigned(submitted, user, 0);
+  if (isAssignmentWorkflow(submitted)) {
+    if (!resubmit) return routeAssigned(submitted, user, 0);
+    // History also supports RFAs returned before resume-user tracking was added.
+    return routeAssigned(submitted, user, resumeIndex, String(returned!.APPROVER_USER_ID));
+  }
   const matrix = orderedMatrix(all<MatrixRecord>('APPROVAL_MATRIX').filter((row) => row.DEPARTMENT_ID === submitted.DEPARTMENT_ID));
   if (!matrix.length) businessError('No active approval matrix is configured for your department.', 'CONFIGURATION_REQUIRED');
-  const resumeIndex = resubmit && rfa.RESUME_MATRIX_ID ? Math.max(0, matrix.findIndex((row) => row.MATRIX_ID === rfa.RESUME_MATRIX_ID)) : 0;
-  return routeLegacy(submitted, user, resumeIndex);
+  const matrixResumeIndex = resubmit && rfa.RESUME_MATRIX_ID ? Math.max(0, matrix.findIndex((row) => row.MATRIX_ID === rfa.RESUME_MATRIX_ID)) : 0;
+  return routeLegacy(submitted, user, matrixResumeIndex);
 }
 
 export function decideRfa(user: SessionUser, rfaId: string, action: 'APPROVED' | 'RETURNED' | 'DISAPPROVED', remarks: string): RfaRecord {
@@ -971,6 +1008,7 @@ export function decideRfa(user: SessionUser, rfaId: string, action: 'APPROVED' |
     ? getAssignmentsBySection(rfa.RFA_ID, assignmentSection).some((row) => String(row.APPROVER_USER_ID) === user.USER_ID)
     : normalizeEmail(rfa.CURRENT_APPROVER_EMAIL) === normalizeEmail(user.EMAIL);
   if (!assigned) businessError('This RFA is not assigned to you.', 'FORBIDDEN');
+  if (!rfa.STATUS.startsWith('PENDING_')) businessError('This RFA is not awaiting an approval decision.', 'CONFLICT');
   if (assignmentSection === 'INVOLVED_DEPARTMENT_HEAD') {
     const involvedId = String(rfa.INVOLVED_DEPARTMENT_ID || '');
     if (!involvedId) businessError('This RFA has no involved department.', 'FORBIDDEN');
@@ -980,7 +1018,7 @@ export function decideRfa(user: SessionUser, rfaId: string, action: 'APPROVED' |
     if (!matrixAssigned && headId !== user.USER_ID) businessError('Only the involved department head may approve this assignment.', 'FORBIDDEN');
   }
   if (isAssignmentWorkflow(rfa) && assignmentSection && getApprovedAssignments(rfa, assignmentSection).some((row) => String(row.APPROVER_USER_ID) === user.USER_ID)) businessError('You have already acted on this RFA section.', 'CONFLICT');
-  if (notYetApprovedByTurn(rfa, user.USER_ID)) businessError('This RFA is not yet your turn: an earlier Approved By official must approve first. You will be emailed when it is.', 'FORBIDDEN');
+  if (notYetApprovalTurn(rfa, user.USER_ID)) businessError('This RFA is not yet your turn: an earlier Approved By official must approve first. You will be emailed when it is.', 'FORBIDDEN');
   const emailTierBefore = isAssignmentWorkflow(rfa) && assignmentSection === 'APPROVED_BY' ? approvedByCurrentEmailTier(rfa).tier : -1;
   if (action !== 'APPROVED' && remarks.trim().length < 3) businessError('A reason is required for return or disapproval.');
   appendApproval(rfa, rfa.CURRENT_STEP, user, action, remarks.trim());
@@ -988,7 +1026,7 @@ export function decideRfa(user: SessionUser, rfaId: string, action: 'APPROVED' |
 
   if (action === 'RETURNED') {
     const marker = markerFor(rfa);
-    const updates = { STATUS: 'RETURNED', RESUME_MATRIX_ID: isAssignmentWorkflow(rfa) ? '' : rfa.CURRENT_MATRIX_ID, CURRENT_APPROVER_USER_ID: '', CURRENT_APPROVER_EMAIL: '', CURRENT_MATRIX_ID: isAssignmentWorkflow(rfa) ? marker : '', UPDATED_AT: nowIso(), VERSION: Number(rfa.VERSION) + 1 };
+    const updates = { STATUS: 'RETURNED', RESUME_MATRIX_ID: isAssignmentWorkflow(rfa) ? user.USER_ID : rfa.CURRENT_MATRIX_ID, CURRENT_APPROVER_USER_ID: '', CURRENT_APPROVER_EMAIL: '', CURRENT_MATRIX_ID: isAssignmentWorkflow(rfa) ? marker : '', UPDATED_AT: nowIso(), VERSION: Number(rfa.VERSION) + 1 };
     updateBy('RFA', 'RFA_ID', rfa.RFA_ID, updates);
     const returned = { ...rfa, ...updates } as RfaRecord;
     audit('RETURNED', user, rfa.RFA_ID, previous, 'RETURNED', remarks);
@@ -1008,14 +1046,22 @@ export function decideRfa(user: SessionUser, rfaId: string, action: 'APPROVED' |
 
   audit('APPROVED', user, rfa.RFA_ID, previous, previous, remarks, { step: rfa.CURRENT_STEP });
   if (isAssignmentWorkflow(rfa) && assignmentSection) {
+    const resumed = Boolean(rfa.RESUME_MATRIX_ID);
+    if (resumed) {
+      updateBy('RFA', 'RFA_ID', rfa.RFA_ID, { RESUME_MATRIX_ID: '' });
+      rfa.RESUME_MATRIX_ID = '';
+    }
     const sections = sectionsForRfa(rfa);
     const assignedCounts = sections.reduce((counts, section) => ({ ...counts, [section]: getAssignmentsBySection(rfa.RFA_ID, section).length }), {} as Record<string, number>);
-    const approvedCounts = sections.reduce((counts, section) => ({ ...counts, [section]: getApprovedAssignments(rfa, section).length }), {} as Record<string, number>);
+    const approvedCounts = sections.reduce((counts, section) => {
+      const approved = new Set(getApprovedAssignments(rfa, section).map((row) => String(row.APPROVER_USER_ID)));
+      return { ...counts, [section]: getAssignmentsBySection(rfa.RFA_ID, section).filter((row) => approved.has(String(row.APPROVER_USER_ID))).length };
+    }, {} as Record<string, number>);
     // All stages are AND: every assigned approver (including every recommending head) must approve.
     const next = nextAssignedStageAfterAction(assignedCounts, approvedCounts, sections.indexOf(assignmentSection), sections);
     if (next === assignmentSection) {
       // Approved By email order: once a tier finishes (AVP for Finance, then the VPs), email the next one.
-      if (assignmentSection === 'APPROVED_BY' && approvedByCurrentEmailTier(rfa).tier !== emailTierBefore) notifyAssignedStage(rfa, user, assignmentSection);
+      if (resumed || (assignmentSection === 'APPROVED_BY' && approvedByCurrentEmailTier(rfa).tier !== emailTierBefore)) notifyAssignedStage(rfa, user, assignmentSection);
       return rfa;
     }
     return routeAssigned(rfa, user, sections.indexOf(assignmentSection) + 1);
@@ -1146,6 +1192,7 @@ export function listForApproval(user: SessionUser, approvals?: SheetRecord[], re
     }
   }
   return (records ?? all<RfaRecord>('RFA')).filter((rfa) => {
+    if (!rfa.STATUS.startsWith('PENDING_')) return false;
     if (isAssignmentWorkflow(rfa)) {
       const section = currentAssignmentSection(rfa);
       if (!section) return false;
@@ -1153,7 +1200,7 @@ export function listForApproval(user: SessionUser, approvals?: SheetRecord[], re
       if (!assigned.has(key)) return false;
       const submittedAt = Date.parse(String(rfa.SUBMITTED_AT || ''));
       if ((approvedAt.get(key) || []).some((timestamp) => !Number.isFinite(submittedAt) || Date.parse(timestamp) >= submittedAt)) return false;
-      return !notYetApprovedByTurn(rfa, user.USER_ID);
+      return !notYetApprovalTurn(rfa, user.USER_ID);
     }
     return normalizeEmail(rfa.CURRENT_APPROVER_EMAIL) === normalizeEmail(user.EMAIL);
   });
@@ -1201,7 +1248,7 @@ export function detailRfa(user: SessionUser, rfaId: string, schoolYearHint = 0):
   // canEdit: requester or admin, and RFA is in DRAFT or RETURNED status
   const canEdit = (normalizeEmail(rfa.REQUESTER_EMAIL) === normalizeEmail(user.EMAIL) || toBoolean(user.IS_ADMIN)) && ['DRAFT', 'RETURNED'].includes(rfa.STATUS);
   // An administrator may view any RFA but can decide only when explicitly assigned.
-  const canDecide = isCurrentSectionHead && !notYetApprovedByTurn(rfa, user.USER_ID) && normalizeEmail(rfa.REQUESTER_EMAIL) !== normalizeEmail(user.EMAIL) && toBoolean(user.CAN_APPROVE_RFA);
+  const canDecide = rfa.STATUS.startsWith('PENDING_') && isCurrentSectionHead && !notYetApprovalTurn(rfa, user.USER_ID) && normalizeEmail(rfa.REQUESTER_EMAIL) !== normalizeEmail(user.EMAIL) && toBoolean(user.CAN_APPROVE_RFA);
   const canImplement = (toBoolean(user.CAN_IMPLEMENT_RFA) || toBoolean(user.IS_ADMIN)) && rfa.STATUS === 'APPROVED';
   const canClose = (toBoolean(user.CAN_IMPLEMENT_RFA) || toBoolean(user.IS_ADMIN)) && ['APPROVED', 'IMPLEMENTATION'].includes(rfa.STATUS);
 
@@ -1348,6 +1395,7 @@ export function waitingApprovers(rfa: RfaRecord): SheetRecord[] {
   if (!WAITING_STATUSES.includes(rfa.STATUS) || !isAssignmentWorkflow(rfa)) return [];
   const section = currentAssignmentSection(rfa);
   if (!section) return [];
+  if (rfa.RESUME_MATRIX_ID) return getAssignmentsBySection(rfa.RFA_ID, section).filter((row) => String(row.APPROVER_USER_ID) === rfa.RESUME_MATRIX_ID);
   if (section === 'APPROVED_BY') return approvedByCurrentEmailTier(rfa).rows;
   const approvedIds = new Set(getApprovedAssignments(rfa, section).map((row) => String(row.APPROVER_USER_ID)));
   return getAssignmentsBySection(rfa.RFA_ID, section).filter((row) => !approvedIds.has(String(row.APPROVER_USER_ID)));
@@ -1356,7 +1404,8 @@ export function waitingApprovers(rfa: RfaRecord): SheetRecord[] {
 /** When the RFA started waiting on its current approvers: the later of submission and the last approval. */
 export function waitingSince(rfa: RfaRecord): string {
   const actions = approvalRows(rfa.RFA_ID).filter((row) => row.ACTION === 'APPROVED').map((row) => String(row.TIMESTAMP || ''));
-  return [String(rfa.SUBMITTED_AT || ''), ...actions].filter(Boolean).sort().pop() || String(rfa.UPDATED_AT || '');
+  const resubmissions = auditRows(rfa.RFA_ID).filter((row) => row.ACTION === 'RESUBMITTED').map((row) => String(row.TIMESTAMP || ''));
+  return [String(rfa.SUBMITTED_AT || ''), ...actions, ...resubmissions].filter(Boolean).sort().pop() || String(rfa.UPDATED_AT || '');
 }
 
 /**
@@ -1404,6 +1453,7 @@ export function reassignApprovals(actor: SessionUser, payload: Record<string, un
       updateBy('RFA_APPROVALS', 'APPROVAL_ID', String(row.APPROVAL_ID), { APPROVER_USER_ID: to.USER_ID, APPROVER_NAME: to.FULL_NAME, APPROVER_EMAIL: to.EMAIL, REMARKS: standInNote(originalName, original) });
     }
     if (legacyCurrent) updateBy('RFA', 'RFA_ID', rfa.RFA_ID, { CURRENT_APPROVER_USER_ID: to.USER_ID, CURRENT_APPROVER_EMAIL: to.EMAIL, UPDATED_AT: nowIso() });
+    if (isAssignmentWorkflow(rfa) && rfa.RESUME_MATRIX_ID === fromId) updateBy('RFA', 'RFA_ID', rfa.RFA_ID, { RESUME_MATRIX_ID: to.USER_ID, UPDATED_AT: nowIso() });
     audit('APPROVER_REASSIGNED', actor, rfa.RFA_ID, rfa.STATUS, rfa.STATUS, reason, { fromUserId: fromId, toUserId: to.USER_ID, toName: to.FULL_NAME, steps: moved[moved.length - 1].steps });
     // Everyone whose turn it is now and who was not already waiting gets the usual "Action required"
     // email straight away: the stand-in, and anyone whose turn started because of the hand-over.

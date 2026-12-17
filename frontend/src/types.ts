@@ -13,6 +13,7 @@ export interface DepartmentHead { HEAD_ID: string; DEPARTMENT_ID: string; USER_I
 export interface User extends Omit<SessionUser, 'DEPARTMENT_NAME'> { CREATED_AT: string; UPDATED_AT: string }
 export interface Matrix { MATRIX_ID: string; DEPARTMENT_ID: string; APPROVAL_STEP: ApprovalStep; APPROVER_USER_ID: string; SEQUENCE: number; REQUIRED: boolean; ACTIVE: boolean }
 export interface Rfa {
+  RESUME_MATRIX_ID?: string;
   RFA_ID: string; RFA_NUMBER: string; DATE_FILED: string; DEPARTMENT_ID: string; DEPARTMENT_NAME: string; REQUESTED_BY: string;
   REQUESTER_EMAIL: string; POSITION: string; REQUEST_TITLE: string; PURPOSE: string; BUDGET_ALLOCATION: number; TARGET_DATE: string;
   JUSTIFICATION: string; STATUS: RfaStatus; CURRENT_STEP: ApprovalStep | ''; CURRENT_APPROVER_USER_ID: string; CURRENT_APPROVER_EMAIL: string; CURRENT_MATRIX_ID: string;
